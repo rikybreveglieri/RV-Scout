@@ -277,3 +277,10 @@ table.st.rt td:first-child,table.st.rt th:first-child{text-align:left}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .toast.err{background:var(--bad)}
 @media (prefers-reduced-motion:reduce){.toast{transition:none}}
+.croles{display:flex;flex-wrap:wrap;gap:8px 10px;margin-top:14px;align-items:center}
+.croles .lab{font-size:13px;font-weight:700;color:var(--soft);margin-right:4px;width:100%}
+.crole{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:10px;padding:4px 6px 4px 10px;background:var(--panel)}
+.crole b{font-size:15px;min-width:20px}
+.crole select{font:inherit;font-size:14px;border:0;background:transparent;padding:6px 2px;min-height:36px;color:inherit}
+.crole.diff{border-color:#E8890C;background:#FFF6E8}
+.slot .cr{display:block;font-size:10.5px;color:var(--soft);margin-top:1px}

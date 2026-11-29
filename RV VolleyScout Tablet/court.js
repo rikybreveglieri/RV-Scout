@@ -44,13 +44,14 @@
   const PLAY = { 4: [0.5, 0.5], 3: [1.5, 0.42], 2: [2.5, 0.5], 5: [0.5, 2.3], 6: [1.5, 2.55], 1: [2.5, 2.3] };
   const BACK_ATTACK = { 5: '7', 6: '8', 1: '9' };
 
-  /* Ruolo in campo: il palleggiatore è quello indicato nella formazione (dopo un doppio cambio è chi è entrato
-     ad alzare); un secondo palleggiatore in campo gioca da opposto; il libero è il libero. */
-  function roleIn(m, side, setterNo) {
+  /* Ruolo in campo: quello scelto nella formazione (passa a chi entra con un cambio), altrimenti quello in rosa;
+     il palleggiatore è chi alza (dopo un doppio cambio è chi è entrato ad alzare); un secondo palleggiatore in
+     campo gioca da opposto; il libero è il libero. */
+  function roleIn(m, side, setterNo, roles) {
     const lib = Engine.liberoOf(m, side).no;
     return n => {
       if (n === lib) return 'Libero';
-      const r = Engine.roleOf(m, side, n);
+      const r = (roles && roles[n]) || Engine.roleOf(m, side, n);
       if (setterNo) {
         if (n === setterNo) return 'Palleggiatore';
         if (r === 'Palleggiatore') return 'Opposto';
@@ -62,8 +63,8 @@
   /* Posizioni in gioco con il 5-1: in prima linea banda in 4, centrale in 3, opposto o palleggiatore in 2;
      in seconda linea libero (o centrale) in 5, banda in 6, palleggiatore o opposto in 1. Se i ruoli mancano
      o non tornano, le giocatrici restano nella zona di rotazione. */
-  function inPlayZones(m, side, lineup, setterNo) {
-    const role = roleIn(m, side, setterNo);
+  function inPlayZones(m, side, lineup, setterNo, roles) {
+    const role = roleIn(m, side, setterNo, roles);
     const want = { front: { Schiacciatore: 4, Centrale: 3, Opposto: 2, Palleggiatore: 2 },
       back: { Libero: 5, Centrale: 5, Schiacciatore: 6, Palleggiatore: 1, Opposto: 1 } };
     const out = {};
@@ -94,8 +95,8 @@
      scheme '3': ricezione a tre (opposto fuori), '4': riceve anche l'opposto quando è in seconda linea.
      Con l'ordine classico usa gli schemi per rotazione; con qualsiasi altra formazione (ordine invertito,
      doppio cambio, due palleggiatori) costruisce lo schema con le stesse regole. */
-  function receptionSpots(m, side, lineup, scheme, setterNo) {
-    const role = roleIn(m, side, setterNo);
+  function receptionSpots(m, side, lineup, scheme, setterNo, roles) {
+    const role = roleIn(m, side, setterNo, roles);
     if (lineup.some(n => !role(n))) return null;
     const asTable = n => (role(n) === 'Libero' ? 'Centrale' : role(n));
     const setterZone = lineup.findIndex(n => role(n) === 'Palleggiatore') + 1;
@@ -164,10 +165,10 @@
     const lineup = Engine.displayLineup(m, rally, side);
     if (!lineup || (m.settings || {}).reception === 'off') return '';
     const st = Engine.teamState(rally, side);
-    const role = roleIn(m, side, st.setterNo);
+    const role = roleIn(m, side, st.setterNo, st.roles);
     const missing = lineup.filter(n => !role(n));
-    if (missing.length) return `Ricezione: manca il ruolo di ${missing.join(', ')}`;
-    return receptionSpots(m, side, lineup, (m.settings || {}).reception || '3', st.setterNo) ? '' : 'Ricezione: ruoli non adatti a uno schema';
+    if (missing.length) return `Ricezione: manca il ruolo in campo di ${missing.join(', ')} (Formazioni)`;
+    return receptionSpots(m, side, lineup, (m.settings || {}).reception || '3', st.setterNo, st.roles) ? '' : 'Ricezione: ruoli non adatti a uno schema';
   }
 
   /* Giocatrici di una squadra da disegnare: numero, punto sullo schermo, zona di rotazione, zona in gioco,
@@ -178,8 +179,8 @@
     const left = onLeft(m, side);
     const serve = Engine.serving(m, rally) === side;
     const st0 = Engine.teamState(rally, side);
-    const play = phase === 'play' ? inPlayZones(m, side, lineup, st0.setterNo) : {};
-    const recv = phase === 'serve' && !serve && (m.settings || {}).reception !== 'off' ? receptionSpots(m, side, lineup, (m.settings || {}).reception || '3', st0.setterNo) : null;
+    const play = phase === 'play' ? inPlayZones(m, side, lineup, st0.setterNo, st0.roles) : {};
+    const recv = phase === 'serve' && !serve && (m.settings || {}).reception !== 'off' ? receptionSpots(m, side, lineup, (m.settings || {}).reception || '3', st0.setterNo, st0.roles) : null;
     const st = Engine.teamState(rally, side);
     const lib = Engine.liberoOf(m, side).no;
     return lineup.map((number, i) => {

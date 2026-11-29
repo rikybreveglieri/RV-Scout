@@ -79,16 +79,23 @@
   const rallyActions = (m, rid) => m.actions.filter(a => a.rally_id === rid);
 
   // Stato di una squadra nello scambio: formazione (zone 1-6), posizione del palleggiatore, palleggiatore.
-  const KEYS = { [OWN]: ['lineup', 'setter', 'setterNo'], [OPP]: ['oppLineup', 'oppSetter', 'oppSetterNo'] };
+  // roles: ruolo in campo di ognuna delle sei ({numero: ruolo}); può essere diverso da quello in rosa
+  // (una banda schierata da opposto) e passa a chi entra al suo posto con un cambio.
+  const KEYS = { [OWN]: ['lineup', 'setter', 'setterNo', 'roles'], [OPP]: ['oppLineup', 'oppSetter', 'oppSetterNo', 'oppRoles'] };
   function teamState(r, side) {
-    const [l, s, n] = KEYS[side];
-    return { lineup: r[l] ? r[l].slice() : null, setter: r[s] || '', setterNo: r[n] || '' };
+    const [l, s, n, ro] = KEYS[side];
+    return { lineup: r[l] ? r[l].slice() : null, setter: r[s] || '', setterNo: r[n] || '', roles: Object.assign({}, r[ro] || {}) };
   }
   function putTeam(r, side, st) {
-    const [l, s, n] = KEYS[side];
+    const [l, s, n, ro] = KEYS[side];
     if ('lineup' in st) r[l] = st.lineup ? st.lineup.slice() : null;
     if ('setter' in st) r[s] = st.setter || '';
     if ('setterNo' in st) r[n] = st.setterNo || '';
+    if ('roles' in st) {
+      const out = {};
+      for (const k of (r[l] || [])) if (st.roles && st.roles[k]) out[k] = st.roles[k];
+      r[ro] = out;
+    }
   }
 
   function names(m, side) {
@@ -99,6 +106,26 @@
   function roleOf(m, side, number) {
     const p = m.teams[side].players.find(x => x.number === number);
     return p ? p.role : '';
+  }
+  /* Ruolo con cui gioca in campo nello scambio: quello della formazione, altrimenti quello in rosa. */
+  function courtRole(m, side, rally, number) {
+    if (number && number === liberoOf(m, side).no) return 'Libero';
+    const st = teamState(rally || current(m), side);
+    return st.roles[number] || roleOf(m, side, number);
+  }
+  /* Ruoli in campo coerenti: chi alza è il palleggiatore, un altro palleggiatore in campo gioca da opposto. */
+  function fixRoles(m, side, st) {
+    if (!st.lineup) { st.roles = {}; return st; }
+    const out = {};
+    for (const n of st.lineup) {
+      let r = (st.roles || {})[n] || roleOf(m, side, n);
+      if (r === 'Libero') r = '';
+      if (st.setterNo && n !== st.setterNo && r === 'Palleggiatore') r = 'Opposto';
+      if (r) out[n] = r;
+    }
+    if (st.setterNo && st.lineup.includes(st.setterNo)) out[st.setterNo] = 'Palleggiatore';
+    st.roles = out;
+    return st;
   }
   function liberoOf(m, side) {
     const l = (m.libero || {})[side] || {};
@@ -216,6 +243,10 @@
       const st = teamState(rally, side);
       if (st.lineup && st.lineup.includes(parsed.out)) {
         if (st.lineup.includes(parsed.in)) throw new EngineError(`Il numero ${parsed.in} è già in campo.`);
+        // Chi entra gioca nel ruolo di chi esce (una banda che entra per l'opposto fa l'opposto).
+        const inherited = st.roles[parsed.out] || roleOf(m, side, parsed.out);
+        delete st.roles[parsed.out];
+        if (inherited && inherited !== 'Libero') st.roles[parsed.in] = inherited;
         st.lineup[st.lineup.indexOf(parsed.out)] = parsed.in;
         // Chi alza dopo il cambio: se entra un palleggiatore alza lui (doppio cambio); se esce il palleggiatore,
         // alza l'altro palleggiatore in campo oppure chi entra al suo posto.
@@ -225,6 +256,7 @@
           st.setterNo = other || parsed.in;
         }
         if (st.setterNo) st.setter = `P${st.lineup.indexOf(st.setterNo) + 1}`;
+        fixRoles(m, side, st);
         putTeam(rally, side, st);
       }
       const lib = (m.libero || {})[side];
@@ -368,10 +400,15 @@
       if (clean && new Set(clean).size !== 6) throw new EngineError('Ogni giocatrice può stare in una sola posizione.');
       const libero = t.libero ? String(t.libero) : '';
       if (clean && libero && clean.includes(libero)) throw new EngineError('Il libero non può essere tra le sei in campo.');
-      const setterNo = clean && clean.includes(String(t.setterNo || '')) ? String(t.setterNo) : '';
+      const roles = {};
+      if (clean && t.roles) for (const n of clean) if (t.roles[n]) roles[n] = String(t.roles[n]);
+      let setterNo = clean && clean.includes(String(t.setterNo || '')) ? String(t.setterNo) : '';
+      if (!setterNo && clean) setterNo = clean.find(n => roles[n] === 'Palleggiatore') || '';
       const st = teamState(rally, side);
       st.lineup = clean;
       st.setterNo = setterNo;
+      st.roles = t.roles ? roles : (st.roles || {});
+      fixRoles(m, side, st);
       if (setterNo) st.setter = `P${clean.indexOf(setterNo) + 1}`;
       else if (t.setter) st.setter = t.setter;
       putTeam(rally, side, st);
@@ -436,7 +473,7 @@
     if (exp.step === 'serve') return side === exp.team ? 'S' : 'R';
     if (exp.step === 'reception') return side === exp.team ? 'R' : 'S';
     if (exp.step === 'attack') {
-      if (side === exp.team) return roleOf(m, side, number) === 'Palleggiatore' && exp.skills.includes('E') ? 'E' : 'A';
+      if (side === exp.team) return courtRole(m, side, r, number) === 'Palleggiatore' && exp.skills.includes('E') ? 'E' : 'A';
       return front ? 'B' : 'D';
     }
     if (side === exp.team) return front && exp.skills.includes('B') ? 'B' : 'D';
@@ -656,7 +693,7 @@
     return String(name || 'Partita').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'Partita';
   }
 
-  const api = { OWN, OPP, SK, EngineError, newMatch, upgrade, current, rallyActions, names, roleOf, liberoOf, setsWon,
+  const api = { OWN, OPP, SK, EngineError, newMatch, upgrade, current, rallyActions, names, roleOf, courtRole, liberoOf, setsWon,
     serving, teamState, displayLineup, scouted, submit, commit, serveAndReception, serveError, point, endSet,
     configure, setFormation, rotateTeam, rotateOwn, expect, autoSkill, setZones, tapZone, addZone, updateAction,
     addPlayer, deleteAction, correctScore, adjustScore, timeouts, summary, rallyWinners, setInfo, playerStats,

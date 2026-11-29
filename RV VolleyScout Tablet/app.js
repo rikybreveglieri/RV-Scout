@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const { OWN, OPP } = Engine;
-  const VERSION = '1.4';
+  const VERSION = '1.5';
   const A = {
     view: 'home', teams: [], index: [], match: null, meta: { lastBackup: null },
     sel: null, zoneAid: null, serveDir: null, undo: [], editTeam: null, newMatch: null, setup: null,
@@ -577,7 +577,8 @@
       const st = Engine.teamState(r, side);
       const lib = Engine.liberoOf(m, side);
       const t = { lineup: st.lineup ? st.lineup.slice() : ['', '', '', '', '', ''], setterNo: st.setterNo, libero: lib.no, liberoFor: lib.for.slice(),
-        liberoManual: lib.for.length > 0, slot: 0 };
+        liberoManual: lib.for.length > 0, slot: 0, roles: {} };
+      for (const n of t.lineup) if (n) t.roles[n] = Engine.courtRole(m, side, r, n);
       if (!t.libero) { const l = m.teams[side].players.find(p => p.role === 'Libero'); if (l) t.libero = l.number; }
       t.slot = nextSlot(t);
       teams[side] = t;
@@ -594,16 +595,43 @@
     return t.libero ? 'done' : 'L';
   }
 
+  /* Ruolo in campo di chi viene messa in formazione: all'inizio quello in rosa, poi si cambia a piacere
+     (una banda da opposto). Palleggiatrice e libero seguono i ruoli in campo. */
   function autoRoles(side, t) {
     const m = A.match;
     const placed = t.lineup.filter(Boolean);
+    t.roles = t.roles || {};
+    for (const n of Object.keys(t.roles)) if (!placed.includes(n)) delete t.roles[n];
+    for (const n of placed) {
+      if (t.roles[n]) continue;
+      const r = Engine.roleOf(m, side, n);
+      t.roles[n] = r === 'Libero' ? '' : r;
+      if (r === 'Palleggiatore' && t.setterNo && t.setterNo !== n && placed.includes(t.setterNo)) t.roles[n] = 'Opposto';
+    }
     if (!t.setterNo || !placed.includes(t.setterNo)) {
-      const s = placed.find(n => Engine.roleOf(m, side, n) === 'Palleggiatore');
+      const s = placed.find(n => t.roles[n] === 'Palleggiatore');
       t.setterNo = s || '';
     }
     t.liberoFor = t.liberoFor.filter(n => placed.includes(n));
     // Il libero entra al posto delle centrali, finché non si sceglie a mano.
-    if (t.libero && !t.liberoManual) t.liberoFor = placed.filter(n => Engine.roleOf(m, side, n) === 'Centrale');
+    if (t.libero && !t.liberoManual) t.liberoFor = placed.filter(n => t.roles[n] === 'Centrale');
+  }
+
+  const COURT_ROLES = ['Palleggiatore', 'Schiacciatore', 'Opposto', 'Centrale'];
+  function setCourtRole(n, role) {
+    const su = A.setup;
+    const t = su.teams[su.tab];
+    const m = A.match;
+    t.roles = t.roles || {};
+    if (role === 'Palleggiatore' && t.setterNo && t.setterNo !== n) {
+      const prev = Engine.roleOf(m, su.tab, t.setterNo);
+      t.roles[t.setterNo] = prev && prev !== 'Palleggiatore' && prev !== 'Libero' ? prev : 'Opposto';
+    }
+    t.roles[n] = role;
+    if (role === 'Palleggiatore') t.setterNo = n;
+    else if (t.setterNo === n) t.setterNo = '';
+    autoRoles(su.tab, t);
+    render();
   }
 
   function renderSetup() {
@@ -620,7 +648,8 @@
     const slot = (i) => {
       const n = t.lineup[i];
       const on = t.slot === i;
-      return `<button class="slot ${on ? 'on' : ''} ${n ? 'full' : ''}" data-act="setslot" data-v="${i}"><small>Posizione ${i + 1}</small>${n ? `<b>${esc(n)}</b><span>${esc(nm[n] || '')}</span>` : '<em>tocca una giocatrice</em>'}${n && n === t.setterNo ? '<i class="pp">P</i>' : ''}</button>`;
+      const cr = n && t.roles && t.roles[n] ? t.roles[n] : '';
+      return `<button class="slot ${on ? 'on' : ''} ${n ? 'full' : ''}" data-act="setslot" data-v="${i}"><small>Posizione ${i + 1}</small>${n ? `<b>${esc(n)}</b><span>${esc(nm[n] || '')}</span>${cr ? `<small class="cr">${esc(cr)}</small>` : ''}` : '<em>tocca una giocatrice</em>'}${n && n === t.setterNo ? '<i class="pp">P</i>' : ''}</button>`;
     };
     const placed = new Set([...t.lineup.filter(Boolean), t.libero].filter(Boolean));
     const roster = m.teams[tab].players.map(p => `<button class="rc ${placed.has(p.number) ? 'used' : ''} ${p.role === 'Libero' ? 'lib' : ''}" data-act="setpick" data-v="${esc(p.number)}">
@@ -655,8 +684,13 @@
               ${tab === OPP && !m.teams[OPP].players.length ? `<label class="f" for="oppnums">Numeri delle avversarie</label><div class="row"><input class="in" id="oppnums" inputmode="numeric" placeholder="Es. 2 4 6 8 11 13 15" style="flex:1"><button class="btn" data-act="addoppnums">Aggiungi</button></div>` : ''}
             </div>
           </div>
-          ${six.length ? `<div class="roles"><div><span class="lab">Palleggiatrice</span>${chips('setsetter', n => n === t.setterNo, six)}</div>
-            ${t.libero ? `<div><span class="lab">Il libero entra al posto di</span>${chips('setlibfor', n => t.liberoFor.includes(n), six)}</div>` : ''}</div>` : ''}
+          ${six.length ? `<div class="croles"><span class="lab">Ruolo in campo</span>${six.map(n => {
+              const cur = (t.roles || {})[n] || '';
+              const roster = Engine.roleOf(m, tab, n);
+              return `<label class="crole ${cur && roster && cur !== roster && roster !== 'Libero' ? 'diff' : ''}"><b>${esc(n)}</b><select data-courtrole="${esc(n)}" aria-label="Ruolo in campo del ${esc(n)}">${['', ...COURT_ROLES].map(r0 => `<option value="${esc(r0)}" ${r0 === cur ? 'selected' : ''}>${esc(r0 || '—')}</option>`).join('')}</select></label>`;
+            }).join('')}</div>
+            <p class="hint" style="margin:6px 0 0">Schemi di ricezione e posizioni seguono il ruolo in campo, non quello in rosa: una banda schierata da opposto gioca da opposto. Con un cambio chi entra prende il ruolo di chi esce; per cambiarlo a set iniziato apri Formazioni.</p>
+            ${t.libero ? `<div class="roles"><div><span class="lab">Il libero entra al posto di</span>${chips('setlibfor', n => t.liberoFor.includes(n), six)}</div></div>` : ''}` : ''}
         </section>
       </main>`;
   }
@@ -1023,7 +1057,7 @@
       const t = A.setup.teams[A.setup.tab];
       const i = Number(el.dataset.v);
       const n = t.lineup[i];
-      if (n) { t.lineup[i] = ''; if (t.setterNo === n) t.setterNo = ''; t.liberoFor = t.liberoFor.filter(x => x !== n); }
+      if (n) { t.lineup[i] = ''; if (t.setterNo === n) t.setterNo = ''; t.liberoFor = t.liberoFor.filter(x => x !== n); if (t.roles) delete t.roles[n]; }
       t.slot = i;
       render();
     },
@@ -1034,7 +1068,7 @@
       t.slot = nextSlot(t);
       render();
     },
-    setclear() { const t = A.setup.teams[A.setup.tab]; t.lineup = ['', '', '', '', '', '']; t.setterNo = ''; t.liberoFor = []; t.liberoManual = false; t.slot = 0; render(); },
+    setclear() { const t = A.setup.teams[A.setup.tab]; t.lineup = ['', '', '', '', '', '']; t.setterNo = ''; t.roles = {}; t.liberoFor = []; t.liberoManual = false; t.slot = 0; render(); },
     setsetter(el) { const t = A.setup.teams[A.setup.tab]; t.setterNo = t.setterNo === el.dataset.v ? '' : el.dataset.v; render(); },
     setlibfor(el) { const t = A.setup.teams[A.setup.tab]; const n = el.dataset.v; t.liberoManual = true; t.liberoFor = t.liberoFor.includes(n) ? t.liberoFor.filter(x => x !== n) : t.liberoFor.concat(n); render(); },
     addoppnums() {
@@ -1246,6 +1280,7 @@
   });
   document.addEventListener('change', e => {
     if (e.target.dataset.field === 'opp') { readNewMatchFields(); render(); }
+    if (e.target.dataset.courtrole && A.setup) setCourtRole(e.target.dataset.courtrole, e.target.value);
   });
   document.addEventListener('keydown', e => {
     if (e.key === 'Escape' && !$sheet.hidden) closeSheet();

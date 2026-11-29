@@ -1,5 +1,5 @@
 /* Copia dell'app sul tablet: funziona anche senza internet nel palazzetto. */
-const CACHE = 'rv-volleyscout-tablet-1.4';
+const CACHE = 'rv-volleyscout-tablet-1.5';
 const FILES = ['./', 'index.html', 'app.css', 'codes.js', 'engine.js', 'court.js', 'store.js', 'app.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'];
 self.addEventListener('install', e => {
