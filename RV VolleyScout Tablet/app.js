@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const { OWN, OPP } = Engine;
-  const VERSION = '1.5';
+  const VERSION = '1.6';
   const A = {
     view: 'home', teams: [], index: [], match: null, meta: { lastBackup: null },
     sel: null, zoneAid: null, serveDir: null, undo: [], editTeam: null, newMatch: null, setup: null,
@@ -114,7 +114,7 @@
           <button class="iconbtn" aria-label="Elimina" data-act="delmatch" data-id="${esc(x.id)}">×</button></div>
       </div>`).join('') : `<div class="empty">Nessuna partita. Creane una qui accanto${A.teams.length ? '' : ', dopo aver inserito la tua squadra in Squadre'}.</div>`;
     $app.innerHTML = topBar('RV VolleyScout', 'Scouting a bordo campo',
-      `<button class="tb" data-act="teams">Squadre</button><button class="tb" data-act="backup">Backup</button>`) + `
+      `<button class="tb" data-act="chat">Chat panchina</button><button class="tb" data-act="teams">Squadre</button><button class="tb" data-act="backup">Backup</button>`) + `
       <main class="page"><div class="cols">
         <section class="panel"><h2>Partite</h2>${warn}<div class="list">${rows}</div></section>
         <section class="panel"><h2>Nuova partita</h2>
@@ -785,6 +785,7 @@
       <button class="btn" data-act="settings">Impostazioni dello scouting</button>
       <button class="btn" data-act="legend">Legenda dei codici</button>
       <button class="btn" data-act="export" data-id="${esc(m.id)}">Esporta per il PC</button>
+      <button class="btn" data-act="chat">Chat panchina</button>
       <button class="btn" data-act="home">Torna alle partite</button>
       </div><div class="foot"><button class="btn primary" data-act="close">Chiudi</button></div>`, true);
   }
@@ -912,6 +913,45 @@
       <div class="foot"><button class="btn" data-act="close">Chiudi</button></div>`);
   }
 
+  // ------------------------------------------------------------------ chat con il PC
+  /* La chat la serve il programma RV VolleyScout del PC (widget Chat panchina, sulla stessa Wi-Fi): qui si
+     ricorda il suo indirizzo e si apre la pagina. Non può stare dentro l'app perché il PC parla http e l'app
+     è pubblicata in https. */
+  function chatAddress(text) {
+    let t = String(text || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+    if (!t) return '';
+    if (!/:\d+$/.test(t)) t += ':47623';
+    return /^[\w.\-]+:\d+$/.test(t) ? 'http://' + t + '/' : '';
+  }
+
+  function chatSheet() {
+    const host = A.meta.chatHost || '';
+    openSheet(`<h2>Chat panchina</h2>
+      <p class="hint" style="font-size:15px">Scrivi con chi usa RV VolleyScout sul PC: messaggi, messaggi rapidi e statistiche della partita.
+      Tablet e PC devono essere sulla <b>stessa Wi-Fi</b> (va bene anche l’hotspot di un telefono, internet non serve).</p>
+      <ol class="hint" style="font-size:15px;padding-left:20px;margin:6px 0 12px">
+        <li>Sul PC apri il widget <b>Chat panchina</b> e premi <b>Attiva chat</b>.</li>
+        <li>Scrivi qui sotto l’indirizzo che il PC mostra accanto a <b>tablet:</b> (per esempio 192.168.1.5).</li>
+        <li>Nella pagina che si apre metti il tuo nome e il <b>codice</b> a 4 cifre del PC.</li></ol>
+      <label class="f" for="chathost">Indirizzo del PC</label>
+      <input class="in" id="chathost" inputmode="decimal" autocomplete="off" placeholder="Es. 192.168.1.5" value="${esc(host)}">
+      <div class="foot"><button class="btn" data-act="close">Chiudi</button><button class="btn primary" data-act="chatopen">Apri la chat</button></div>`);
+    setTimeout(() => { const el = document.getElementById('chathost'); if (el && !host) el.focus(); }, 60);
+  }
+
+  async function chatOpen() {
+    const el = document.getElementById('chathost');
+    const url = chatAddress(el ? el.value : A.meta.chatHost);
+    if (!url) return toast('Scrivi l’indirizzo del PC, per esempio 192.168.1.5.', true);
+    A.meta.chatHost = el ? el.value.trim() : A.meta.chatHost;
+    await Store.set('meta', A.meta);
+    if (A.match) await saveMatch(true);
+    closeSheet();
+    // Una finestra a parte: lo scouting resta aperto e ci si torna quando si vuole.
+    const win = window.open(url, '_blank');
+    if (!win) location.href = url;
+  }
+
   // ------------------------------------------------------------------ comandi
   async function openMatch(id) {
     const m = await Store.get('match:' + id, null);
@@ -981,6 +1021,8 @@
     home() { closeSheet(); saveMatch(true); A.view = 'home'; A.editTeam = null; render(); },
     teams() { A.view = 'teams'; render(); },
     backup: backupSheet,
+    chat() { closeSheet(); chatSheet(); },
+    chatopen: chatOpen,
     dobackup() { closeSheet(); saveBackup(); },
     restore() { closeSheet(); loadBackup(); },
     open: el => openMatch(el.dataset.id),
