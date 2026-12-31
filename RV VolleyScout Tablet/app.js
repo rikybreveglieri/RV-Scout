@@ -1,15 +1,17 @@
-/* RV VolleyScout Tablet 1.1: partite, squadre e scouting guidato sul campo.
+/* RV VolleyScout Tablet 1.7: partite, squadre e scouting guidato sul campo. 1.7: grafica, menù iniziale, tabellino,
+   andamento, attacco per fase, stagioni, convocate e controlli allineati a RV VolleyScout 6.1 per PC.
    Lo scambio guidato e la preparazione del set prendono spunto da Volleyball Scout (Smart Scout); il campo
    orizzontale con le giocatrici nelle posizioni di gioco, le direzioni e l'analisi prima della battuta da
    Click&Scout. Codici e file per il PC restano quelli di RV VolleyScout (DataVolley). */
 (function () {
   'use strict';
   const { OWN, OPP } = Engine;
-  const VERSION = '1.6';
+  const VERSION = '1.7';
   const A = {
     view: 'home', teams: [], index: [], match: null, meta: { lastBackup: null },
     sel: null, zoneAid: null, serveDir: null, undo: [], editTeam: null, newMatch: null, setup: null,
-    flash: null, statsSide: OWN, statsSet: 0, subPick: null, apTeam: OWN, codeLog: [], drag: null,
+    flash: null, statsSide: OWN, statsSet: 0, statsTab: 'box', subPick: null, apTeam: OWN, codeLog: [], drag: null,
+    filter: { season: '', comp: '', kind: 'all' },
   };
   const $app = document.getElementById('app');
   const $sheet = document.getElementById('sheet');
@@ -27,6 +29,26 @@
     toastTimer = setTimeout(() => { $toast.className = 'toast' + (err ? ' err' : ''); }, err ? 4200 : 2400);
   }
   const LOGO = 'icon-192.png';
+  /* 1.7: icone della barra come nella 6.1 per PC (disegno semplice, colore del testo). */
+  const ICONS = {
+    matches: '<rect x="4" y="4" width="16" height="16" rx="2.5"/><path d="M4 9h16M9 4v16"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
+    teams: '<circle cx="9" cy="9" r="3.2"/><path d="M3.5 19c.6-3.2 2.8-5 5.5-5s4.9 1.8 5.5 5"/><circle cx="17" cy="8" r="2.4"/><path d="M15.8 13.2c2.4.1 4.1 1.7 4.7 4.8"/>',
+    chat: '<path d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A2.5 2.5 0 0 1 20 6.5v7a2.5 2.5 0 0 1-2.5 2.5H10l-4.5 4v-4h0A2.5 2.5 0 0 1 4 13.5z"/>',
+    backup: '<path d="M7 18h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.1 9.5 4.3 4.3 0 0 0 7 18z"/><path d="M12 15V9.5M9.5 12 12 9.5l2.5 2.5"/>',
+    menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+    stats: '<path d="M5 20V11M10 20V5M15 20v-7M20 20V8"/>',
+    dir: '<path d="M5 18 17 6"/><path d="M10 6h7v7"/>',
+    undo: '<path d="M9 7 4.5 11.5 9 16"/><path d="M5 11.5h9a5 5 0 0 1 0 10h-2"/>',
+    back: '<path d="M14.5 5.5 8 12l6.5 6.5"/>',
+    importf: '<path d="M12 4v10M8 10l4 4 4-4"/><path d="M5 16v3h14v-3"/>',
+    more: '<circle cx="6" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="18" cy="12" r="1.3"/>',
+    warn: '<path d="M12 4 2.8 19.5h18.4z"/><path d="M12 10v4.2M12 17v.2"/>',
+  };
+  const icon = (name, size) => `<svg class="ic" viewBox="0 0 24 24" width="${size || 24}" height="${size || 24}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ''}</svg>`;
+  const tile = (act, ic, label, attrs) => `<button ${attrs && attrs.includes('class=') ? '' : 'class="tile"'} data-act="${act}" ${attrs || ''}>${icon(ic)}<span>${esc(label)}</span></button>`;
+  // Colori delle schede partita del menù iniziale, come nella 6.1 per PC.
+  const CARD = { win: '#1A7F4B', loss: '#B42318', open: '#C98A12', idle: '#8A99AD' };
   const abbr = s => (String(s).split(/\s+/)[0] || s).slice(0, 8);
 
   const SKILL_ORDER = ['S', 'R', 'A', 'B', 'D', 'E', 'F'];
@@ -50,6 +72,21 @@
     A.teams = await Store.get('teams', []);
     A.index = await Store.get('index', []);
     A.meta = await Store.get('meta', { lastBackup: null });
+    // 1.7: l'elenco delle partite porta anche stagione, competizione, parziali e controlli del punteggio.
+    let changed = false;
+    for (let i = 0; i < A.index.length; i++) {
+      if (A.index[i].v === 2) continue;
+      const m = await Store.get('match:' + A.index[i].id, null);
+      if (!m) continue;
+      Engine.upgrade(m);
+      A.index[i] = indexEntry(m, A.index[i].updated);
+      changed = true;
+    }
+    if (changed) await saveIndex();
+  }
+  function indexEntry(m, updated) {
+    return { id: m.id, name: m.name, date: m.date, kind: m.kind, own: m.teams[OWN].name, opp: m.teams[OPP].name,
+      ...Engine.summary(m), updated: updated || new Date().toISOString() };
   }
   const saveTeams = () => Store.set('teams', A.teams);
   const saveIndex = () => Store.set('index', A.index);
@@ -57,8 +94,7 @@
   function saveMatch(now) {
     const m = A.match;
     if (!m) return;
-    const entry = { id: m.id, name: m.name, date: m.date, kind: m.kind, own: m.teams[OWN].name, opp: m.teams[OPP].name,
-      ...Engine.summary(m), updated: new Date().toISOString() };
+    const entry = indexEntry(m);
     const i = A.index.findIndex(x => x.id === m.id);
     if (i >= 0) A.index[i] = entry; else A.index.unshift(entry);
     clearTimeout(matchTimer);
@@ -94,44 +130,124 @@
   }
 
   function topBar(title, sub, right, left) {
-    return `<header class="top">${left || `<img class="logo" src="${LOGO}" alt="">`}<div><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
-      <div class="grow"></div>${right || ''}</header>`;
+    return `<header class="top">${left || `<img class="logo" src="${LOGO}" alt="">`}<div class="ttl"><h1>${esc(title)}</h1>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</div>
+      <div class="grow"></div><div class="tiles">${right || ''}</div></header>`;
+  }
+
+  /* ------------------------------------------------------------------ menù iniziale (1.7, come la 6.1 per PC)
+     In alto «Riprendi» con l'ultima partita aperta, i numeri della stagione e i filtri; sotto le schede delle
+     partite con il colore del risultato. La nuova partita si prepara in una finestra a parte. */
+  function cardState(x) {
+    if (x.kind === 'allenamento') return [CARD.idle, 'Allenamento'];
+    if (!x.partials) return [x.started ? CARD.open : CARD.idle, x.started ? 'In corso' : 'Da giocare'];
+    if (!x.over) return [CARD.open, 'In corso'];
+    return x.sets_own > x.sets_opp ? [CARD.win, 'Vinta'] : [CARD.loss, 'Persa'];
+  }
+
+  function seasonsKnown() {
+    const list = new Set([...(A.meta.seasons || []), ...A.index.map(x => x.season).filter(Boolean)]);
+    return [...list].sort().reverse();
   }
 
   function renderHome() {
-    const nm = A.newMatch || (A.newMatch = { own: (A.teams[0] || {}).id || '', opp: '', oppName: '', name: '', date: today(), kind: false, serve: OWN, scoutOpp: false });
-    const teamOpts = (sel, blank) => (blank ? `<option value="">${esc(blank)}</option>` : '') +
-      A.teams.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+    const f = A.filter;
+    const seasons = seasonsKnown();
+    if (!f.season || !seasons.includes(f.season)) f.season = seasons[0] || Engine.sportingSeason();
+    const inSeason = A.index.filter(x => (x.season || Engine.sportingSeason(x.date)) === f.season);
+    const comps = [...new Set(inSeason.map(x => x.competition).filter(Boolean))].sort();
+    if (f.comp && !comps.includes(f.comp)) f.comp = '';
+    const shown = inSeason.filter(x => (!f.comp || x.competition === f.comp) &&
+      (f.kind === 'all' || (f.kind === 'train' ? x.kind === 'allenamento' : x.kind !== 'allenamento')))
+      .sort((a, b) => (b.date || '').localeCompare(a.date || '') || (b.updated || '').localeCompare(a.updated || ''));
+    const games = inSeason.filter(x => x.kind !== 'allenamento');
+    const won = games.filter(x => x.over && x.sets_own > x.sets_opp).length;
+    const lost = games.filter(x => x.over && x.sets_opp > x.sets_own).length;
+    const open = games.filter(x => x.started && !x.over).length;
+    const trainings = inSeason.length - games.length;
+    const last = A.index.filter(x => x.started && !x.over).sort((a, b) => (b.updated || '').localeCompare(a.updated || ''))[0];
     const days = A.meta.lastBackup ? Math.floor((Date.now() - new Date(A.meta.lastBackup)) / 864e5) : null;
     const warn = A.index.length && (days === null || days > 7)
       ? `<div class="warn">I dati stanno solo su questo tablet. ${days === null ? 'Non hai ancora fatto un backup' : `L’ultimo backup è di ${days} giorni fa`}: usa <b>Backup → Salva backup</b> e tienilo anche sul PC.</div>` : '';
-    const rows = A.index.length ? A.index.map(x => `
-      <div class="item">
-        <div><b>${esc(x.name)}${x.kind === 'allenamento' ? '<span class="tag">Allenamento</span>' : ''}</b>
-          <div class="meta">${esc(fmtDate(x.date))} · ${esc(x.own)} – ${esc(x.opp)} · set <span class="sets">${x.sets_own ?? 0}–${x.sets_opp ?? 0}</span> (${x.home ?? 0}–${x.away ?? 0})</div></div>
-        <div class="row"><button class="btn small" data-act="export" data-id="${esc(x.id)}">Esporta per il PC</button>
-          <button class="btn small primary" data-act="open" data-id="${esc(x.id)}">Apri</button>
-          <button class="iconbtn" aria-label="Elimina" data-act="delmatch" data-id="${esc(x.id)}">×</button></div>
-      </div>`).join('') : `<div class="empty">Nessuna partita. Creane una qui accanto${A.teams.length ? '' : ', dopo aver inserito la tua squadra in Squadre'}.</div>`;
+    const resume = last ? `<section class="resume"><div><b>Riprendi: ${esc(last.name)}</b>
+        <div class="meta">${esc(fmtDate(last.date))} · set ${last.set}, ${last.home}–${last.away}${last.competition ? ' · ' + esc(last.competition) : ''}</div></div>
+        <button class="btn primary" data-act="open" data-id="${esc(last.id)}">Riprendi</button></section>` : '';
+    const kpi = (n, label, color) => `<div class="kpi"><b style="${color ? 'color:' + color : ''}">${n}</b><span>${label}</span></div>`;
+    const card = x => {
+      const [color, state] = cardState(x);
+      const top = [fmtDate(x.date), [x.competition, x.phase].filter(Boolean).join(' · ')].filter(Boolean).join(' · ');
+      const result = x.kind === 'allenamento' || !x.partials ? '' : `${x.sets_own}–${x.sets_opp}`;
+      return `<article class="mcard" style="--c:${color}">
+        <button class="mopen" data-act="open" data-id="${esc(x.id)}" aria-label="Apri ${esc(x.name)}">
+          <span class="mtop">${esc(top)}</span>
+          <span class="mrow"><span class="mname">${esc(x.name)}</span>${result ? `<span class="mres">${result}</span>` : ''}</span>
+          <span class="mrow"><span class="mteams">${esc(x.own)} – ${esc(x.opp)}</span><span class="mstate">${state}</span></span>
+          <span class="mparts">${x.partials ? esc(x.partials) : (x.started ? `set ${x.set}, ${x.home}–${x.away}` : 'Nessuno scambio')}</span>
+          <span class="mfoot">${x.actions || 0} azioni${x.problems ? ` · <span class="mwarn">${icon('warn', 14)} punteggio da controllare</span>` : ''}</span>
+        </button>
+        <button class="mmore" data-act="matchmenu" data-id="${esc(x.id)}" aria-label="Altri comandi">${icon('more', 20)}</button>
+      </article>`;
+    };
+    const chips = [['all', 'Tutte'], ['games', 'Partite'], ['train', 'Allenamenti']]
+      .map(([k, l]) => `<button class="${f.kind === k ? 'on' : ''}" data-act="fkind" data-v="${k}">${l}</button>`).join('');
+    const empty = !A.index.length
+      ? `<div class="empty big">${A.teams.length ? 'Nessuna partita: tocca <b>Nuova partita</b> in alto.' : 'Per iniziare inserisci la tua squadra con numeri e ruoli in <b>Squadre</b> (oppure importala dal PC), poi crea la prima partita.'}</div>`
+      : '<div class="empty">Nessuna partita con questi filtri.</div>';
     $app.innerHTML = topBar('RV VolleyScout', 'Scouting a bordo campo',
-      `<button class="tb" data-act="chat">Chat panchina</button><button class="tb" data-act="teams">Squadre</button><button class="tb" data-act="backup">Backup</button>`) + `
-      <main class="page"><div class="cols">
-        <section class="panel"><h2>Partite</h2>${warn}<div class="list">${rows}</div></section>
-        <section class="panel"><h2>Nuova partita</h2>
-          ${A.teams.length ? `
-          <label class="f" for="nm-own">La tua squadra</label><select class="in" id="nm-own" data-field="own">${teamOpts(nm.own)}</select>
-          <label class="f" for="nm-opp">Avversari</label><select class="in" id="nm-opp" data-field="opp">${teamOpts(nm.opp, 'Squadra non salvata: scrivi il nome')}</select>
-          ${nm.opp ? '' : `<input class="in" style="margin-top:8px" id="nm-oppname" data-field="oppName" placeholder="Nome degli avversari" value="${esc(nm.oppName)}">`}
-          <label class="f" for="nm-name">Nome della partita</label><input class="in" id="nm-name" data-field="name" placeholder="Si compila da solo con le squadre" value="${esc(nm.name)}">
-          <label class="f" for="nm-date">Data</label><input class="in" type="date" id="nm-date" data-field="date" value="${esc(nm.date)}">
-          <label class="check"><input type="checkbox" data-field="scoutOpp" ${nm.scoutOpp ? 'checked' : ''}> Rileva anche gli avversari (servono numeri e formazione)</label>
-          <label class="check"><input type="checkbox" data-field="kind" ${nm.kind ? 'checked' : ''}> Allenamento (resta fuori dalle statistiche di stagione)</label>
-          <div class="foot" style="display:flex;justify-content:flex-end;margin-top:18px"><button class="btn primary" data-act="create">Prepara il primo set</button></div>`
-        : `<p class="hint" style="margin-top:0">Per iniziare inserisci la tua squadra con numeri e ruoli: servono per le rotazioni e per mettere le giocatrici al loro posto in campo.</p>
-           <div class="row" style="margin-top:14px"><button class="btn primary" data-act="teams">Inserisci la squadra</button></div>`}
-          <p class="hint" style="margin-top:18px">A fine partita tocca <b>Esporta per il PC</b> e apri il file in RV VolleyScout con Backup → Importa partita dall’altro computer.</p>
-        </section>
-      </div></main>`;
+      tile('newmatch', 'plus', 'Nuova partita') + tile('teams', 'teams', 'Squadre') + tile('chat', 'chat', 'Chat') + tile('backup', 'backup', 'Backup')) + `
+      <main class="page home">
+        ${warn}${resume}
+        <div class="kpis">${kpi(games.length, 'Partite')}${kpi(won, 'Vinte', CARD.win)}${kpi(lost, 'Perse', CARD.loss)}${kpi(open, 'In corso', CARD.open)}${kpi(trainings, 'Allenamenti', CARD.idle)}</div>
+        <div class="filters">
+          <label class="fsel"><span>Stagione</span><select class="in" data-filter="season">${(seasons.length ? seasons : [f.season]).map(x => `<option ${x === f.season ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+          <label class="fsel"><span>Competizione</span><select class="in" data-filter="comp"><option value="">Tutte</option>${comps.map(c => `<option ${c === f.comp ? 'selected' : ''}>${esc(c)}</option>`).join('')}</select></label>
+          <div class="seg">${chips}</div>
+          <span class="grow"></span><span class="hint" style="margin:0">${shown.length} ${shown.length === 1 ? 'partita' : 'partite'}</span>
+        </div>
+        ${shown.length ? `<div class="cards">${shown.map(card).join('')}</div>` : empty}
+        <p class="hint" style="margin-top:18px">A fine partita tocca ••• → <b>Esporta per il PC</b> e sul PC usa Partita → Importa partita dall’altro computer: arriva nella stagione e nella competizione scritte qui.</p>
+      </main>`;
+  }
+
+  /* Nuova partita: squadre, dati della partita (stagione, competizione, fase) e convocate, come sul PC. */
+  const MAX_CALLED = 14, MAX_ROSTER = 35;
+  function newMatchDefaults() {
+    const own = A.teams[0];
+    return { own: own ? own.id : '', opp: '', oppName: '', name: '', date: today(), kind: false, serve: OWN, scoutOpp: false,
+      season: A.filter.season || seasonsKnown()[0] || Engine.sportingSeason(), competition: A.meta.lastCompetition || '', phase: A.meta.lastPhase || '',
+      called: own ? own.players.slice(0, MAX_CALLED).map(p => p.number) : [] };
+  }
+
+  function newMatchSheet() {
+    const nm = A.newMatch || (A.newMatch = newMatchDefaults());
+    if (!A.teams.length) {
+      openSheet(`<h2>Nuova partita</h2><p class="hint" style="font-size:16px">Prima inserisci la tua squadra con numeri e ruoli: servono per le rotazioni e per mettere le giocatrici al loro posto in campo. Puoi anche importare le squadre dal PC.</p>
+        <div class="foot"><button class="btn" data-act="close">Chiudi</button><button class="btn primary" data-act="teams">Vai a Squadre</button></div>`);
+      return;
+    }
+    const teamOpts = (sel, blank) => (blank ? `<option value="">${esc(blank)}</option>` : '') +
+      A.teams.map(t => `<option value="${esc(t.id)}" ${t.id === sel ? 'selected' : ''}>${esc(t.name)}</option>`).join('');
+    const own = A.teams.find(t => t.id === nm.own) || A.teams[0];
+    const list = (id, values) => `<datalist id="${id}">${[...new Set(values.filter(Boolean))].map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+    const called = new Set(nm.called);
+    const roster = own.players.map(p => `<button class="rc ${called.has(p.number) ? 'on' : ''} ${p.role === 'Libero' ? 'lib' : ''}" data-act="nmcall" data-v="${esc(p.number)}"><b>${esc(p.number)}</b><span>${esc(p.surname)}</span><small>${esc(p.role || '')}</small></button>`).join('');
+    openSheet(`<h2>Nuova partita</h2>
+      <div class="form2">
+        <div><label class="f" for="nm-own">La tua squadra</label><select class="in" id="nm-own" data-field="own">${teamOpts(own.id)}</select></div>
+        <div><label class="f" for="nm-opp">Avversari</label><select class="in" id="nm-opp" data-field="opp">${teamOpts(nm.opp, 'Squadra non salvata: scrivi il nome')}</select>
+          ${nm.opp ? '' : `<input class="in" style="margin-top:8px" id="nm-oppname" data-field="oppName" placeholder="Nome degli avversari" value="${esc(nm.oppName)}">`}</div>
+        <div><label class="f" for="nm-name">Nome della partita</label><input class="in" id="nm-name" data-field="name" placeholder="Si compila da solo con le squadre" value="${esc(nm.name)}"></div>
+        <div><label class="f" for="nm-date">Data</label><input class="in" type="date" id="nm-date" data-field="date" value="${esc(nm.date)}"></div>
+        <div><label class="f" for="nm-season">Stagione</label><input class="in" id="nm-season" data-field="season" list="dl-season" value="${esc(nm.season)}" placeholder="Es. 2026-2027">${list('dl-season', seasonsKnown())}</div>
+        <div><label class="f" for="nm-comp">Competizione</label><input class="in" id="nm-comp" data-field="competition" list="dl-comp" value="${esc(nm.competition)}" placeholder="Es. U15 Regionale">${list('dl-comp', [...(A.meta.competitions || []), ...A.index.map(x => x.competition)])}</div>
+        <div><label class="f" for="nm-phase">Fase</label><input class="in" id="nm-phase" data-field="phase" list="dl-phase" value="${esc(nm.phase)}" placeholder="Es. Girone A, Andata">${list('dl-phase', [...(A.meta.phases || []), ...A.index.map(x => x.phase)])}</div>
+      </div>
+      <label class="check"><input type="checkbox" data-field="scoutOpp" ${nm.scoutOpp ? 'checked' : ''}> Rileva anche gli avversari (servono numeri e formazione)</label>
+      <label class="check"><input type="checkbox" data-field="kind" ${nm.kind ? 'checked' : ''}> Allenamento (resta fuori dalle statistiche di stagione)</label>
+      <div class="callhead"><h3 class="h3">Convocate</h3><span class="count ${called.size > MAX_CALLED ? 'bad' : ''}">${called.size} di ${MAX_CALLED}</span>
+        <span class="grow"></span><button class="btn small" data-act="nmcallall">${called.size ? 'Nessuna' : 'Le prime 14'}</button></div>
+      <div class="rgrid">${roster || '<span class="muted">La squadra non ha giocatrici.</span>'}</div>
+      <p class="hint">Al massimo ${MAX_CALLED} convocate, come sul PC: in partita trovi solo loro.</p>
+      <div class="foot"><button class="btn" data-act="close">Annulla</button><button class="btn primary" data-act="create">Prepara il primo set</button></div>`, true);
   }
 
   function renderTeams() {
@@ -150,12 +266,16 @@
           <td class="x"><button class="iconbtn" aria-label="Togli" data-act="delplayer" data-i="${i}">×</button></td></tr>`).join('')}
         </tbody></table>
         <p class="hint">I ruoli servono a mettere in campo ogni giocatrice nella posizione in cui gioca (banda in 4, centrale in 3, opposto in 2) e a far entrare il libero al posto della centrale.</p>
-        <div class="row" style="margin-top:10px"><button class="btn small" data-act="addplayer">Aggiungi giocatrice</button><button class="btn small" data-act="pasteplayers">Incolla elenco</button></div>
+        <div class="row" style="margin-top:10px"><button class="btn small" data-act="addplayer">Aggiungi giocatrice</button><button class="btn small" data-act="pasteplayers">Incolla elenco</button>
+          <span class="grow"></span><span class="hint" style="margin:0">${t.players.filter(p => p.number || p.surname).length} di ${MAX_ROSTER}</span></div>
         <div class="foot" style="display:flex;gap:10px;justify-content:space-between;margin-top:20px;flex-wrap:wrap">
           ${t.isNew ? '<span></span>' : '<button class="btn danger" data-act="delteam">Elimina squadra</button>'}
           <div class="row"><button class="btn" data-act="cancelteam">Annulla</button><button class="btn primary" data-act="saveteam">Salva squadra</button></div></div>
-      </section>` : `<section class="panel"><h2>Squadre</h2><p class="hint" style="margin-top:0">Salva qui la tua squadra e, se vuoi, le avversarie con i numeri: le ritrovi in ogni nuova partita.</p></section>`;
-    $app.innerHTML = topBar('Squadre', '', `<button class="tb" data-act="home">‹ Partite</button>`) + `
+      </section>` : `<section class="panel"><h2>Squadre</h2><p class="hint" style="margin-top:0">Salva qui la tua squadra e, se vuoi, le avversarie con i numeri: le ritrovi in ogni nuova partita.</p>
+        <h3 class="h3">Dal PC</h3><p class="hint">Sul PC: menù <b>Partita → Esporta squadre per il tablet…</b> (oppure Squadre nel menù iniziale → <b>Esporta per il tablet…</b>). Il file porta rose, numeri e ruoli delle squadre salvate, con stagioni e competizioni: qui tocca <b>Importa dal PC</b>. Le squadre con lo stesso nome vengono aggiornate, le altre restano.</p>
+        <div class="row"><button class="btn" data-act="importteams">${icon('importf', 20)} Importa dal PC</button></div></section>`;
+    $app.innerHTML = topBar('Squadre', 'Rose, numeri e ruoli', tile('importteams', 'importf', 'Importa dal PC') + tile('home', 'matches', 'Partite'),
+      `<button class="tile back" data-act="home" aria-label="Torna alle partite">${icon('back')}</button>`) + `
       <main class="page"><div class="cols">
         <section class="panel"><h2>Squadre salvate</h2><div class="list">${list}</div>
           <div class="row" style="margin-top:12px"><button class="btn primary" data-act="newteam">Nuova squadra</button></div></section>
@@ -282,19 +402,21 @@
     const over = sets.own === 3 || sets.opp === 3;
     const box = side => `<div class="bt ${side === OWN ? 'own' : 'opp'}"><span class="full">${esc(m.teams[side].name)}</span><span class="abbr">${esc(abbr(m.teams[side].name))}</span>${serve === side ? '<span class="ball" title="Batte"></span>' : ''}</div>`;
     const head = `<header class="top sbar">
-      <button class="tb" data-act="menu">Menu</button>
+      ${tile('menu', 'menu', 'Menu')}
       <div class="board">
         ${box(leftSide)}<div class="setw">${won(leftSide)}</div><button class="pts" data-act="scoresheet" aria-label="Correggi il punteggio">${pts(leftSide)}</button>
         <div class="setlab">${over ? 'Fine' : `Set ${r.set_no}`}</div>
         <button class="pts" data-act="scoresheet" aria-label="Correggi il punteggio">${pts(rightSide)}</button><div class="setw">${won(rightSide)}</div>${box(rightSide)}
       </div>
-      <button class="tb ${m.settings.directions ? 'on' : ''}" data-act="toggledir" aria-pressed="${m.settings.directions ? 'true' : 'false'}">Direzioni</button>
-      <button class="tb" data-act="stats">Statistiche</button>
-      <button class="tb" data-act="undo" ${A.undo.length ? '' : 'disabled'}>Annulla</button>
+      <div class="tiles">${tile('toggledir', 'dir', 'Direzioni', `class="tile ${m.settings.directions ? 'on' : ''}" aria-pressed="${m.settings.directions ? 'true' : 'false'}"`)}
+      ${tile('stats', 'stats', 'Statistiche')}${tile('undo', 'undo', 'Annulla', A.undo.length ? '' : 'disabled')}</div>
     </header>`;
+    // 1.7: punteggio da controllare, come l'avviso dello scouting manuale del PC.
+    const problems = Engine.scoreProblems(m);
+    const warnBand = problems.length ? `<button class="scorewarn" data-act="scorecheck">${icon('warn', 18)}<span>Punteggio da controllare: ${esc(problems[0].text)}${problems.length > 1 ? ` (e altri ${problems.length - 1})` : ''}. Tocca per vedere.</span></button>` : '';
     $app.innerHTML = head + `<main class="sc">
       ${teamColumn(m, r, leftSide, 'l')}
-      <section class="mid"><div class="prompt" id="prompt">${promptHtml(m, exp)}</div>
+      <section class="mid">${warnBand}<div class="prompt" id="prompt">${promptHtml(m, exp)}</div>
         <div class="courtwrap">${courtSvg(m, r, exp)}</div></section>
       ${teamColumn(m, r, rightSide, 'r')}
       <section class="pad">${padHtml(m, exp)}</section>
@@ -340,6 +462,8 @@
       if (exp.serveError) extra = `<button class="pbtn warn" data-act="serveerr" data-v="${exp.serveError}">Battuta sbagliata</button>`;
     } else if (exp.step === 'attack') {
       main = `Chi attacca? <span class="sub">${tn(exp.team)}</span>`;
+      const sug = suggested(m, exp);
+      if (sug && !(A.sel.team === exp.team && A.sel.number)) extra = `<button class="pbtn sug" data-act="pick" data-side="${exp.team}" data-v="${esc(sug)}">Suggerita: ${esc(sug)} ${esc(Engine.names(m, exp.team)[sug] || '')}</button>`;
     } else {
       main = `Muro o difesa <span class="sub">${tn(exp.team)}</span>`;
     }
@@ -439,6 +563,12 @@
     return s + '</svg>';
   }
 
+  /* 1.7: attaccante suggerita (come i codici suggeriti della 6.1 per PC): chi attacca più spesso in questa rotazione. */
+  function suggested(m, exp) {
+    if (!exp || exp.step !== 'attack' || !Engine.scouted(m, exp.team)) return '';
+    try { return Engine.suggestAttacker(m, exp.team); } catch (e) { return ''; }
+  }
+
   function isActive(m, exp, side, n) {
     if (exp.step === 'serve') return side === exp.team ? (!exp.server || n === exp.server) : Engine.scouted(m, side);
     return side === exp.team;
@@ -454,6 +584,7 @@
     return `<g class="chip" data-side="${side}" data-player="${esc(p.number)}" opacity="${op}">
       <circle cx="${x}" cy="${y + 2}" r="13.5" fill="#000" fill-opacity="0"/>
       ${selected ? `<circle cx="${x}" cy="${y}" r="11.6" fill="#D6E5FB" stroke="#1565D8" stroke-width="2"/>` : ''}
+      ${!selected && side === exp.team && suggested(m, exp) === p.number ? `<circle cx="${x}" cy="${y}" r="11.4" fill="none" stroke="#1A7F4B" stroke-width="1.6" stroke-dasharray="2.6 1.8"/>` : ''}
       <circle cx="${x}" cy="${y}" r="8.4" fill="${fill}" stroke="#fff" stroke-width="1.3"/>
       <text x="${x}" y="${y + 3}" text-anchor="middle" font-size="8.4" font-weight="800" fill="${ink}">${esc(p.number)}</text>
       ${p.setter ? `<circle cx="${x + 7}" cy="${y - 7}" r="3.4" fill="#fff" stroke="#1565D8" stroke-width="0.7"/><text x="${x + 7}" y="${y - 5.4}" text-anchor="middle" font-size="4.4" font-weight="800" fill="#1565D8">P</text>` : ''}
@@ -723,6 +854,16 @@
     });
   }
 
+  /* 1.7: controlli del cambio come nella 6.1 per PC (8 cambi per set, rientri, libero): se qualcosa non torna
+     si chiede conferma, perché a volte serve un cambio eccezionale (infortunio). */
+  async function subAllowed(side, out, inn) {
+    const chk = Engine.substitutionProblems(A.match, side, out, inn);
+    if (!chk.problems.length) return true;
+    const ok = await ask('Cambio da controllare', `Cambio ${esc(out)} → ${esc(inn)}:<br>• ${chk.problems.map(esc).join('<br>• ')}<br><br>Registrarlo lo stesso? (per esempio un cambio eccezionale per infortunio)`, 'Registra lo stesso');
+    closeSheet();
+    return ok;
+  }
+
   function endSetSheet(info) {
     const m = A.match;
     const sets = Engine.setsWon(m);
@@ -741,33 +882,87 @@
         : `<button class="btn primary" data-act="nextset">Prepara il set ${info.setEnded + 1}</button>`}</div>`, true);
   }
 
+  /* 1.7: statistiche come in Analisi sul PC: Tabellino (stesse colonne ed efficienze), attacco per fase,
+     andamento del punteggio e cambio palla / break per rotazione. */
+  function setsPlayedOf(m) {
+    const done = Object.keys(m.set_results).map(Number);
+    const cur = Engine.current(m);
+    const live = Engine.rallyActions(m, cur.id).length || cur.home || cur.away ? [cur.set_no] : [];
+    return [...new Set([...done, ...live])].sort((a, b) => a - b);
+  }
+
   function statsSheet() {
     const m = A.match;
     const side = Engine.scouted(m, A.statsSide) ? A.statsSide : OWN;
-    const setNo = A.statsSet;
-    const st = Engine.playerStats(m, side, setNo);
-    const rot = Engine.rotationStats(m, side, setNo);
-    const pc = v => (v == null ? '–' : v + '%');
-    const row = p => `<tr><td class="num">${esc(p.number)}</td><td class="nm">${esc(p.name)}</td><td class="b">${p.points}</td>
-      <td>${p.S.tot}</td><td>${p.S['#']}</td><td>${p.S['=']}</td>
-      <td>${p.R.tot}</td><td>${pc(p.recPos)}</td><td>${pc(p.recPerf)}</td><td>${p.R['=']}</td>
-      <td>${p.A.tot}</td><td>${p.A['#']}</td><td>${p.A['=']}</td><td>${p.A['/']}</td><td class="b">${pc(p.attEff)}</td>
-      <td>${p.B['#']}</td></tr>`;
-    const setsPlayed = Math.max(...m.rallies.map(r => r.set_no));
+    const sets = setsPlayedOf(m);
+    const setNo = sets.includes(A.statsSet) ? A.statsSet : 0;
+    const tab = A.statsTab || 'box';
+    const pc = v => (v == null ? '' : v + '%');
+    const num = v => (v == null ? '' : v);
+    const cls = (v, good, bad) => (v == null ? '' : v >= good ? 'pos' : v <= bad ? 'neg' : '');
     const sides = Engine.scouted(m, OPP) ? [OWN, OPP] : [OWN];
-    openSheet(`<h2>Statistiche</h2>
-      <div class="row" style="margin:6px 0 10px">${sides.length > 1 ? `<div class="seg">${sides.map(sd => `<button data-act="statside" data-v="${sd}" class="${side === sd ? 'on' : ''}">${esc(m.teams[sd].name)}</button>`).join('')}</div>` : ''}
-        <div class="seg">${[0, ...Array.from({ length: setsPlayed }, (_, i) => i + 1)].map(n => `<button data-act="statset" data-v="${n}" class="${setNo === n ? 'on' : ''}">${n ? 'Set ' + n : 'Partita'}</button>`).join('')}</div></div>
-      <div class="scroll"><table class="st"><thead>
-        <tr><th colspan="3"></th><th colspan="3">Battuta</th><th colspan="4">Ricezione</th><th colspan="5">Attacco</th><th>Muro</th></tr>
-        <tr><th>N.</th><th class="nm">Giocatrice</th><th>Pt</th><th>Tot</th><th>Ace</th><th>Err</th><th>Tot</th><th>Pos</th><th>Prf</th><th>Err</th><th>Tot</th><th>Pt</th><th>Err</th><th>Mur</th><th>Eff</th><th>Pt</th></tr></thead>
-        <tbody>${st.rows.map(row).join('') || '<tr><td colspan="16" class="muted">Ancora nessuna azione.</td></tr>'}</tbody>
-        <tfoot>${row(Object.assign(st.team, { number: '', name: 'Squadra' }))}</tfoot></table></div>
-      <h3 class="h3">Cambio palla e break per rotazione</h3>
-      <div class="scroll"><table class="st rt"><thead><tr><th>Rotazione</th><th>Cambio palla</th><th>%</th><th>Break</th><th>%</th></tr></thead>
-        <tbody>${rot.map(x => `<tr><td class="b">${esc(x.p)}</td><td>${x.soWon}/${x.so}</td><td>${pc(x.so ? Math.round(100 * x.soWon / x.so) : null)}</td><td>${x.bpWon}/${x.bp}</td><td>${pc(x.bp ? Math.round(100 * x.bpWon / x.bp) : null)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Servono scambi con la formazione.</td></tr>'}</tbody></table></div>
-      <p class="hint">Pos: ricezioni # e + sul totale; Prf: solo #. Eff attacco: punti meno errori e murate, sul totale. Rotazione: posizione della palleggiatrice.</p>
-      <div class="foot"><button class="btn primary" data-act="close">Chiudi</button></div>`, true);
+    const head = `<div class="row" style="margin:6px 0 10px">
+        <div class="seg">${[['box', 'Tabellino'], ['phase', 'Attacco per fase'], ['trend', 'Andamento'], ['rot', 'Rotazioni']].map(([k, l]) => `<button data-act="stattab" data-v="${k}" class="${tab === k ? 'on' : ''}">${l}</button>`).join('')}</div>
+        ${sides.length > 1 && tab !== 'trend' ? `<div class="seg">${sides.map(sd => `<button data-act="statside" data-v="${sd}" class="${side === sd ? 'on' : ''}">${esc(m.teams[sd].name)}</button>`).join('')}</div>` : ''}
+        ${tab !== 'trend' ? `<div class="seg">${[0, ...sets].map(n => `<button data-act="statset" data-v="${n}" class="${setNo === n ? 'on' : ''}">${n ? 'Set ' + n : 'Partita'}</button>`).join('')}</div>` : ''}</div>`;
+    let body = '';
+    if (tab === 'box') {
+      const bs = Engine.boxScore(m, side, setNo);
+      const row = (p, total) => `<tr class="${total ? 'tot' : ''}"><td class="num">${esc(p.number)}</td><td class="nm">${esc(p.name)}</td>
+        <td class="b g">${p.pt}</td><td class="g">${p.err}</td><td class="g ${p.pe > 0 ? 'pos' : p.pe < 0 ? 'neg' : ''}">${p.pe}</td>
+        <td>${p.S[0] || ''}</td><td>${p.S[0] ? p.S[1] : ''}</td><td>${p.S[0] ? p.S[2] : ''}</td><td class="b ${cls(p.S[3], 25, -1)}">${pc(p.S[3])}</td>
+        <td class="g">${p.R[0] || ''}</td><td class="g">${p.R[0] ? p.R[1] : ''}</td><td class="g">${pc(p.R[2])}</td><td class="g">${pc(p.R[3])}</td><td class="g b ${cls(p.R[4], 40, 10)}">${pc(p.R[4])}</td>
+        <td>${p.A[0] || ''}</td><td>${p.A[0] ? p.A[1] : ''}</td><td>${p.A[0] ? p.A[2] : ''}</td><td>${p.A[0] ? p.A[3] : ''}</td><td>${pc(p.A[4])}</td><td class="b ${cls(p.A[5], 30, 0)}">${pc(p.A[5])}</td>
+        <td class="g">${p.D[0] || ''}</td><td class="g">${p.D[0] ? p.D[1] : ''}</td><td class="g">${pc(p.D[2])}</td>
+        <td>${p.B[0] || ''}</td><td>${p.B[1] || ''}</td></tr>`;
+      body = `<div class="scroll"><table class="st box"><thead>
+        <tr><th colspan="2"></th><th colspan="3" class="g">Punti</th><th colspan="4">Battuta</th><th colspan="5" class="g">Ricezione</th><th colspan="6">Attacco</th><th colspan="3" class="g">Difesa</th><th colspan="2">Muro</th></tr>
+        <tr><th>N.</th><th class="nm">Giocatrice</th><th class="g">Pt</th><th class="g">Err</th><th class="g">P−E</th>
+          <th>Tot</th><th>Err</th><th>Pt</th><th>Eff%</th><th class="g">Tot</th><th class="g">Err</th><th class="g">Prf%</th><th class="g">Pos%</th><th class="g">Eff%</th>
+          <th>Tot</th><th>Err</th><th>Mur</th><th>Pt</th><th>Pt%</th><th>Eff%</th><th class="g">Tot</th><th class="g">Err</th><th class="g">Pos%</th><th>Err</th><th>Pt</th></tr></thead>
+        <tbody>${bs.rows.map(p => row(p)).join('') || '<tr><td colspan="25" class="muted">Ancora nessuna azione.</td></tr>'}</tbody>
+        <tfoot>${row(Object.assign(bs.team, { number: '', name: 'Squadra' }), true)}</tfoot></table></div>
+        <p class="hint">Come il Tabellino del PC. Battuta e ricezione: Eff = (# e + − errori) / totale. Attacco: Eff = (punti − errori − murate) / totale, come DataVolley. Prf: solo #; Pos: # e +.</p>`;
+    } else if (tab === 'phase') {
+      const rows = Engine.phaseTable(m, side, setNo);
+      body = `<div class="scroll"><table class="st"><thead><tr><th class="nm">Attacchi</th><th>Tot</th><th>Err</th><th>Mur</th><th>Pt</th><th>Pt%</th><th>Eff%</th></tr></thead>
+        <tbody>${rows.map(x => `<tr class="${x.key === 'R' || x.key === 'D' ? 'strong' : 'subrow'}"><td class="nm">${esc(x.label)}</td><td>${x.tot}</td><td>${x.tot ? x.err : ''}</td><td>${x.tot ? x.blocked : ''}</td><td>${x.tot ? x.pt : ''}</td><td>${pc(x.kill)}</td><td class="b ${cls(x.eff, 30, 0)}">${pc(x.eff)}</td></tr>`).join('')}</tbody></table></div>
+        <p class="hint">Come il riquadro «Attacchi» del Tabellino e il campo Fase del Filtro sul PC: «dopo ricezione» è il primo attacco dopo la propria ricezione; «dopo difesa» ogni attacco dopo una difesa, un muro o una free ball e ogni contrattacco.</p>`;
+    } else if (tab === 'trend') {
+      body = trendSvg(m);
+    } else {
+      const rot = Engine.rotationStats(m, side, setNo);
+      body = `<div class="scroll"><table class="st rt"><thead><tr><th class="nm">Rotazione</th><th>Cambio palla</th><th>%</th><th>Break</th><th>%</th></tr></thead>
+        <tbody>${rot.map(x => `<tr><td class="b nm">${esc(x.p)}</td><td>${x.soWon}/${x.so}</td><td>${pc(x.so ? Math.round(100 * x.soWon / x.so) : null)}</td><td>${x.bpWon}/${x.bp}</td><td>${pc(x.bp ? Math.round(100 * x.bpWon / x.bp) : null)}</td></tr>`).join('') || '<tr><td colspan="5" class="muted">Servono scambi con la formazione.</td></tr>'}</tbody></table></div>
+        <p class="hint">Rotazione: posizione della palleggiatrice all’inizio dello scambio.</p>`;
+    }
+    openSheet(`<h2>Statistiche</h2>${head}${body}<div class="foot"><button class="btn primary" data-act="close">Chiudi</button></div>`, true);
+  }
+
+  /* Andamento: vantaggio (noi − loro) scambio dopo scambio, un riquadro per set, come in Analisi sul PC. */
+  function trendSvg(m) {
+    const sets = Engine.scoreTrend(m);
+    if (!sets.length) return '<div class="empty">Ancora nessun punto.</div>';
+    const W = 860, H = 150, padL = 34, padR = 12, padT = 14, padB = 22;
+    const own = esc(m.teams[OWN].name), opp = esc(m.teams[OPP].name);
+    return `<div class="trend">${sets.map(x => {
+      const pts = x.points;
+      const diffs = pts.map(([h, a]) => h - a);
+      const top = Math.max(4, ...diffs.map(Math.abs));
+      const sx = i => padL + (W - padL - padR) * i / Math.max(1, pts.length - 1);
+      const sy = d => padT + (H - padT - padB) * (top - d) / (2 * top);
+      const path = diffs.map((d, i) => `${i ? 'L' : 'M'}${sx(i).toFixed(1)} ${sy(d).toFixed(1)}`).join(' ');
+      const area = `${path} L${sx(pts.length - 1).toFixed(1)} ${sy(0).toFixed(1)} L${sx(0).toFixed(1)} ${sy(0).toFixed(1)} Z`;
+      const [fh, fa] = pts[pts.length - 1];
+      const color = fh > fa ? CARD.win : fh < fa ? CARD.loss : '#5B6D84';
+      const grid = [top, top / 2, 0, -top / 2, -top].map(d => `<line x1="${padL}" x2="${W - padR}" y1="${sy(d)}" y2="${sy(d)}" stroke="${d === 0 ? '#A3B4C8' : '#E3E9F0'}" stroke-width="${d === 0 ? 1.2 : 1}"/>
+        <text x="${padL - 6}" y="${sy(d) + 4}" text-anchor="end" font-size="11" fill="#5B6D84">${d > 0 ? '+' : ''}${Math.round(d)}</text>`).join('');
+      return `<figure class="tset"><figcaption><b>Set ${x.set}</b> <span class="${fh > fa ? 'w' : 'l'}">${fh}–${fa}</span>${x.result ? '' : ' <span class="muted">in corso</span>'}</figcaption>
+        <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Andamento del set ${x.set}">${grid}
+          <path d="${area}" fill="${color}" fill-opacity="0.10"/><path d="${path}" fill="none" stroke="${color}" stroke-width="2.2" stroke-linejoin="round"/>
+          <text x="${W - padR}" y="${padT - 2}" text-anchor="end" font-size="11" fill="#5B6D84">sopra: avanti ${own}</text>
+          <text x="${W - padR}" y="${H - 6}" text-anchor="end" font-size="11" fill="#5B6D84">sotto: avanti ${opp}</text></svg></figure>`;
+    }).join('')}</div>`;
   }
 
   function menuSheet() {
@@ -785,6 +980,7 @@
       <button class="btn" data-act="settings">Impostazioni dello scouting</button>
       <button class="btn" data-act="legend">Legenda dei codici</button>
       <button class="btn" data-act="export" data-id="${esc(m.id)}">Esporta per il PC</button>
+      <button class="btn" data-act="matchinfo" data-id="${esc(m.id)}">Dati della partita</button>
       <button class="btn" data-act="chat">Chat panchina</button>
       <button class="btn" data-act="home">Torna alle partite</button>
       </div><div class="foot"><button class="btn primary" data-act="close">Chiudi</button></div>`, true);
@@ -895,7 +1091,7 @@
     for (const m of data.matches) {
       Engine.upgrade(m);
       await Store.set('match:' + m.id, m);
-      const entry = { id: m.id, name: m.name, date: m.date, kind: m.kind, own: m.teams[OWN].name, opp: m.teams[OPP].name, ...Engine.summary(m) };
+      const entry = indexEntry(m);
       const i = A.index.findIndex(x => x.id === m.id);
       if (i >= 0) A.index[i] = entry; else A.index.push(entry);
     }
@@ -976,15 +1172,23 @@
     const own = A.teams.find(t => t.id === nm.own);
     if (!own) return toast('Scegli la tua squadra.', true);
     if (!own.players.length) return toast('La squadra non ha giocatrici: aggiungile in Squadre.', true);
+    const called = own.players.filter(p => nm.called.includes(p.number));
+    if (!called.length) return toast('Scegli le convocate.', true);
+    if (called.length > MAX_CALLED) return toast(`Al massimo ${MAX_CALLED} convocate: ne hai scelte ${called.length}.`, true);
     const oppTeam = A.teams.find(t => t.id === nm.opp);
     if (oppTeam && oppTeam.id === own.id) return toast('Scegli due squadre diverse.', true);
     const oppName = oppTeam ? oppTeam.name : (nm.oppName || '').trim() || 'Avversari';
     const name = (nm.name || '').trim() || `${own.name} – ${oppName}`;
     const m = Engine.newMatch({ name, date: nm.date || today(), kind: nm.kind ? 'allenamento' : 'partita', scoutOpp: !!nm.scoutOpp,
-      own: { name: own.name, players: own.players }, opp: { name: oppName, players: oppTeam ? oppTeam.players : [] }, firstServe: nm.serve });
+      season: nm.season, competition: nm.competition, phase: nm.phase,
+      own: { name: own.name, players: called }, opp: { name: oppName, players: oppTeam ? oppTeam.players : [] }, firstServe: nm.serve });
     A.match = m;
     await saveMatch(true);
+    A.meta.lastCompetition = m.competition; A.meta.lastPhase = m.phase;
+    await Store.set('meta', A.meta);
+    A.filter.season = m.season;
     A.newMatch = null;
+    closeSheet();
     Store.persist();
     openMatch(m.id);
   }
@@ -995,6 +1199,23 @@
     const name = document.querySelector('[data-tfield=name]');
     if (name) t.name = name.value;
     document.querySelectorAll('[data-p]').forEach(el => { t.players[Number(el.dataset.p)][el.dataset.k] = el.value; });
+  }
+
+  /* Squadre dal PC: stessa squadra = stesso nome (maiuscole e spazi non contano). Rosa, numeri e ruoli
+     arrivano dal PC; restano le squadre che ci sono solo sul tablet. */
+  function mergeTeams(teams, incoming) {
+    const key = n => String(n || '').toLowerCase().replace(/\s+/g, ' ').trim();
+    const out = teams.map(t => ({ ...t }));
+    let added = 0, updated = 0;
+    for (const t of incoming) {
+      const name = String(t.name || '').trim();
+      if (!name) continue;
+      const players = Engine.cleanPlayers(t.players || []).slice(0, MAX_ROSTER);
+      const i = out.findIndex(x => key(x.name) === key(name));
+      if (i >= 0) { out[i] = { ...out[i], name, players }; updated += 1; }
+      else { out.push({ id: Engine.uid(), name, players }); added += 1; }
+    }
+    return { teams: out, added, updated };
   }
 
   function parseList(text) {
@@ -1019,15 +1240,73 @@
 
   const handlers = {
     home() { closeSheet(); saveMatch(true); A.view = 'home'; A.editTeam = null; render(); },
-    teams() { A.view = 'teams'; render(); },
+    teams() { closeSheet(); A.view = 'teams'; render(); },
+    newmatch() { A.newMatch = null; newMatchSheet(); },
+    nmcall(el) {
+      readNewMatchFields();
+      const nm = A.newMatch, n = el.dataset.v;
+      if (nm.called.includes(n)) nm.called = nm.called.filter(x => x !== n);
+      else if (nm.called.length >= MAX_CALLED) return toast(`Al massimo ${MAX_CALLED} convocate: togline una prima.`, true);
+      else nm.called = nm.called.concat(n);
+      newMatchSheet();
+    },
+    nmcallall() {
+      readNewMatchFields();
+      const nm = A.newMatch;
+      const t = A.teams.find(x => x.id === nm.own);
+      nm.called = nm.called.length || !t ? [] : t.players.slice(0, MAX_CALLED).map(p => p.number);
+      newMatchSheet();
+    },
+    fkind(el) { A.filter.kind = el.dataset.v; render(); },
+    matchmenu(el) {
+      const x = A.index.find(i => i.id === el.dataset.id);
+      if (!x) return;
+      openSheet(`<h2>${esc(x.name)}</h2><p class="hint">${esc(fmtDate(x.date))} · ${esc(x.own)} – ${esc(x.opp)}${x.competition ? ' · ' + esc(x.competition) : ''}</p>
+        <div class="menu"><button class="btn primary" data-act="open" data-id="${esc(x.id)}">Apri</button>
+        <button class="btn" data-act="export" data-id="${esc(x.id)}">Esporta per il PC</button>
+        <button class="btn" data-act="matchinfo" data-id="${esc(x.id)}">Dati della partita</button>
+        <button class="btn danger" data-act="delmatch" data-id="${esc(x.id)}">Elimina dal tablet</button></div>
+        <div class="foot"><button class="btn" data-act="close">Chiudi</button></div>`);
+    },
+    async matchinfo(el) {
+      const id = el.dataset.id;
+      const m = A.match && A.match.id === id ? A.match : await Store.get('match:' + id, null);
+      if (!m) return toast('Partita non trovata.', true);
+      Engine.upgrade(m);
+      A.infoMatch = m;
+      openSheet(`<h2>Dati della partita</h2>
+        <div class="form2">
+          <div><label class="f" for="mi-name">Nome</label><input class="in" id="mi-name" value="${esc(m.name)}"></div>
+          <div><label class="f" for="mi-date">Data</label><input class="in" type="date" id="mi-date" value="${esc(m.date)}"></div>
+          <div><label class="f" for="mi-season">Stagione</label><input class="in" id="mi-season" list="dl-season2" value="${esc(m.season)}"><datalist id="dl-season2">${seasonsKnown().map(v => `<option value="${esc(v)}">`).join('')}</datalist></div>
+          <div><label class="f" for="mi-comp">Competizione</label><input class="in" id="mi-comp" value="${esc(m.competition)}"></div>
+          <div><label class="f" for="mi-phase">Fase</label><input class="in" id="mi-phase" value="${esc(m.phase)}"></div>
+        </div>
+        <div class="foot"><button class="btn" data-act="close">Annulla</button><button class="btn primary" data-act="matchinfosave">Salva</button></div>`);
+    },
+    async matchinfosave() {
+      const m = A.infoMatch;
+      if (!m) return closeSheet();
+      const v = id => document.getElementById(id).value.trim();
+      m.name = v('mi-name') || m.name; m.date = v('mi-date') || m.date;
+      m.season = v('mi-season') || Engine.sportingSeason(m.date); m.competition = v('mi-comp'); m.phase = v('mi-phase');
+      if (A.match && A.match.id === m.id) A.match = m;
+      const entry = indexEntry(m);
+      const i = A.index.findIndex(x => x.id === m.id);
+      if (i >= 0) A.index[i] = entry;
+      await Promise.all([Store.set('match:' + m.id, m), saveIndex()]);
+      A.infoMatch = null;
+      closeSheet(); render(); toast('Dati della partita salvati.');
+    },
     backup: backupSheet,
     chat() { closeSheet(); chatSheet(); },
     chatopen: chatOpen,
     dobackup() { closeSheet(); saveBackup(); },
     restore() { closeSheet(); loadBackup(); },
-    open: el => openMatch(el.dataset.id),
+    open: el => { closeSheet(); openMatch(el.dataset.id); },
     export: el => { closeSheet(); exportMatchFile(el.dataset.id); },
     async delmatch(el) {
+      closeSheet();
       const x = A.index.find(i => i.id === el.dataset.id);
       if (!x) return;
       const ok = await ask('Elimina partita', `Eliminare «${esc(x.name)}» da questo tablet? Se non l’hai esportata o salvata in un backup, non si può recuperare.`, 'Elimina', true);
@@ -1066,6 +1345,7 @@
       const numbers = t.players.map(p => String(p.number).trim()).filter(Boolean);
       if (new Set(numbers).size !== numbers.length) return toast('Due giocatrici hanno lo stesso numero.', true);
       const bad = t.players.find(p => (p.number || p.surname) && !/^\d{1,2}$/.test(String(p.number).trim()));
+      if (numbers.length > MAX_ROSTER) return toast(`Una squadra può avere al massimo ${MAX_ROSTER} atlete.`, true);
       if (bad) return toast(`Numero di maglia non valido per ${bad.surname || 'una giocatrice'}: da 0 a 99.`, true);
       const clean = { id: t.id, name: t.name, players: Engine.cleanPlayers(t.players) };
       const i = A.teams.findIndex(x => x.id === t.id);
@@ -1077,6 +1357,21 @@
       render();
     },
     cancelteam() { A.editTeam = null; render(); },
+    async importteams() {
+      const f = await Store.pickFile('.json,.rvsquadre,application/json');
+      if (!f) return;
+      let data;
+      try { data = JSON.parse(f.text); } catch (e) { return toast('Il file non è leggibile.', true); }
+      if (!data || data.format !== 'RV VolleyScout squadre' || !Array.isArray(data.teams)) return toast('Il file non contiene squadre di RV VolleyScout per PC.', true);
+      const res = mergeTeams(A.teams, data.teams);
+      A.teams = res.teams;
+      await saveTeams();
+      for (const key of ['seasons', 'competitions', 'phases']) if (Array.isArray(data[key])) A.meta[key] = data[key].map(String);
+      if (data.active_season) A.filter.season = String(data.active_season);
+      await Store.set('meta', A.meta);
+      render();
+      toast(`Squadre dal PC: ${res.added} nuove, ${res.updated} aggiornate.`);
+    },
     async delteam() {
       const ok = await ask('Elimina squadra', `Eliminare «${esc(A.editTeam.name)}»? Le partite già registrate non cambiano.`, 'Elimina', true);
       closeSheet();
@@ -1193,13 +1488,26 @@
     subsheet(el) { A.subPick = { side: el.dataset.v || OWN, out: '', inn: '' }; subSheet(); },
     subout(el) { A.subPick.out = el.dataset.v; subSheet(); },
     subin(el) { A.subPick.inn = el.dataset.v; subSheet(); },
-    subsave() {
+    async subsave() {
       const sp = A.subPick;
       const out = sp.out || (document.getElementById('sout') || {}).value || '';
       const inn = sp.inn || (document.getElementById('sin') || {}).value || '';
       if (!/^\d{1,2}$/.test(String(out).trim()) || !/^\d{1,2}$/.test(String(inn).trim())) return toast('Indica chi esce e chi entra.', true);
+      if (!(await subAllowed(sp.side, String(out).trim(), String(inn).trim()))) { subSheet(); return; }
       const code = `${sp.side === OPP ? 'a' : '*'}c${String(out).trim()}:${String(inn).trim()}`;
-      if (mutate(m => Engine.submit(m, code))) { closeSheet(); flash(`Cambio: esce ${out}, entra ${inn}`); resetSel(); render(); }
+      if (mutate(m => Engine.submit(m, code))) {
+        closeSheet();
+        const c = Engine.substitutionProblems(A.match, sp.side, '0', '0');
+        flash(`Cambio: esce ${out}, entra ${inn} · ${c.done} di ${c.limit} nel set`);
+        resetSel(); render();
+      }
+    },
+    scorecheck() {
+      const list = Engine.scoreProblems(A.match);
+      openSheet(`<h2>Punteggio da controllare</h2>
+        <p class="hint" style="font-size:15px">Scambi in cui il punteggio non torna: un salto di punteggio (per esempio dopo una correzione a mano) o il punto dato alla squadra sbagliata rispetto al codice che chiude lo scambio.</p>
+        <div class="log">${list.map(x => `<div class="act"><span class="dot" style="background:${CARD.open}"></span><span>${esc(x.text)}</span></div>`).join('')}</div>
+        <div class="foot"><button class="btn" data-act="allactions">Tutte le azioni</button><button class="btn" data-act="scoresheet">Correggi il punteggio</button><button class="btn primary" data-act="close">Chiudi</button></div>`, true);
     },
     swapcourt() { closeSheet(); if (mutate(m => { m.ownLeft = !(m.ownLeft !== false); })) render(); },
     scoresheet() {
@@ -1230,6 +1538,8 @@
         <label class="check"><input type="checkbox" id="setop" ${A.match.scoutOpp ? 'checked' : ''}> Rileva anche gli avversari</label>
         <label class="f" for="setrc">Schema di ricezione (5-1)</label>
         <select class="in" id="setrc">${[['3', 'A tre: bande e libero, l’opposto non riceve'], ['4', 'A quattro: riceve anche l’opposto in seconda linea'], ['off', 'Nessuno: giocatrici nelle zone di rotazione']].map(([v, t]) => `<option value="${v}" ${s.reception === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <label class="f" for="setsl">Cambi per set</label><input class="in" id="setsl" inputmode="numeric" style="width:120px" value="${esc(s.sub_limit || Engine.SUB_LIMIT)}">
+        <p class="hint">Regola FIVB: 8 cambi per set (prima erano 6). Oltre il limite, o per un rientro non regolare, il tablet chiede conferma.</p>
         <div class="foot"><button class="btn" data-act="close">Annulla</button><button class="btn primary" data-act="setsave">Salva</button></div>`);
     },
     setsave() {
@@ -1237,7 +1547,8 @@
       const vals = { ap: v('setap'), cp: v('setcp'), as: v('setas'), dr: v('setdr'), op: v('setop') };
       const turnedOn = vals.op && !A.match.scoutOpp;
       const rc = document.getElementById('setrc').value;
-      const ok = mutate(m => { Object.assign(m.settings, { auto_point: vals.ap, complementary: vals.cp, auto_start: vals.as, directions: vals.dr, reception: rc }); m.scoutOpp = vals.op; });
+      const sl = Math.max(1, parseInt(document.getElementById('setsl').value, 10) || Engine.SUB_LIMIT);
+      const ok = mutate(m => { Object.assign(m.settings, { auto_point: vals.ap, complementary: vals.cp, auto_start: vals.as, directions: vals.dr, reception: rc, sub_limit: sl }); m.scoutOpp = vals.op; });
       if (!ok) return;
       closeSheet();
       if (turnedOn) { openSetup(false); A.setup.tab = OPP; render(); toast('Inserisci la formazione degli avversari.'); }
@@ -1246,6 +1557,7 @@
     stats() { closeSheet(); statsSheet(); },
     statside(el) { A.statsSide = el.dataset.v; statsSheet(); },
     statset(el) { A.statsSet = Number(el.dataset.v); statsSheet(); },
+    stattab(el) { A.statsTab = el.dataset.v; statsSheet(); },
     legend: legendSheet,
     codesheet() { closeSheet(); codeSheet(); },
     allactions() { closeSheet(); allActionsSheet(); },
@@ -1308,6 +1620,17 @@
     const input = document.getElementById('codein');
     const text = input.value.trim();
     if (!text) return;
+    for (const tok of text.split(/\s+/)) {
+      let parsed = null;
+      try { parsed = DV.parse(tok); } catch (err) { parsed = null; }
+      if (parsed && parsed.kind === 'substitution') {
+        subAllowed(parsed.team, parsed.out, parsed.in).then(ok => { if (ok) submitCode(text); else codeSheet(); });
+        return;
+      }
+    }
+    submitCode(text);
+  });
+  function submitCode(text) {
     const res = mutate(m => Engine.submit(m, text));
     if (!res) { codeSheet(); return; }
     const target = res.action && (res.action.fund === 'Battuta' || res.action.fund === 'Attacco') && !res.action.zEnd ? res.action.id : null;
@@ -1319,9 +1642,16 @@
     render();
     codeSheet();
     afterResult(res);
-  });
+  }
   document.addEventListener('change', e => {
-    if (e.target.dataset.field === 'opp') { readNewMatchFields(); render(); }
+    if (e.target.dataset.field === 'opp') { readNewMatchFields(); newMatchSheet(); }
+    if (e.target.dataset.field === 'own') {
+      readNewMatchFields();
+      const t = A.teams.find(x => x.id === A.newMatch.own);
+      A.newMatch.called = t ? t.players.slice(0, MAX_CALLED).map(p => p.number) : [];
+      newMatchSheet();
+    }
+    if (e.target.dataset.filter) { A.filter[e.target.dataset.filter] = e.target.value; render(); }
     if (e.target.dataset.courtrole && A.setup) setCourtRole(e.target.dataset.courtrole, e.target.value);
   });
   document.addEventListener('keydown', e => {
@@ -1335,5 +1665,5 @@
       navigator.serviceWorker.register('sw.js').catch(() => {});
     }
   });
-  window.RV = { A, handlers, version: VERSION, render };
+  window.RV = { A, handlers, version: VERSION, render, mergeTeams };
 })();

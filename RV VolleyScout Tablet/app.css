@@ -8,8 +8,8 @@ LAYOUT: orizzontale a tre colonne (giocatrici, campo, tasti); in verticale il ca
 :root{
   --navy:#0B2142;--navy2:#17345E;--navy3:#22487F;--navyText:#C9D6E8;
   --accent:#1565D8;--accentSoft:#D6E5FB;--home:#C8102E;--homeSoft:#FBE3E7;--away:#0B2142;
-  --bg:#F6F8FB;--panel:#FFFFFF;--line:#DCE3EC;--ink:#13243B;--soft:#4A5D78;--muted:#7B8BA3;
-  --good:#1E9E4A;--plus:#2F6BFF;--bad:#D93025;--neutral:#5B6878;--libero:#FFE45C;
+  --bg:#EEF2F7;--panel:#FFFFFF;--line:#DCE3EC;--ink:#13243B;--soft:#4A5D78;--muted:#7B8BA3;
+  --good:#1A7F4B;--plus:#2F6BFF;--bad:#B42318;--open:#C98A12;--idle:#8A99AD;--desk:#DCE4ED;--line2:#C6D2DF;--neutral:#5B6878;--libero:#FFE45C;
   --court:#E6EDF6;--courtLine:#7D8CA0;--free:#CFDAE8;
   --r:12px;--tap:52px;
   --safeT:env(safe-area-inset-top,0px);--safeB:env(safe-area-inset-bottom,0px);
@@ -160,7 +160,7 @@ table.roster th{font-size:13px;color:var(--soft);text-align:left;padding:0 4px 4
 .gb:active{filter:brightness(.88)}
 .gb.g1{background:var(--good)}.gb.g2{background:var(--plus)}.gb.g3{background:#7A8699}
 .gb.g4{background:#5D84D6}.gb.g5{background:#8A5A44}.gb.g6{background:var(--bad)}
-.gb[aria-disabled=true]{opacity:.45}
+.gb[aria-disabled=true]{opacity:.6;filter:saturate(.75)}
 .gb.sug{outline:4px solid #FFD23F;outline-offset:2px}
 
 .events{display:flex;gap:6px;align-items:center;min-height:46px}
@@ -284,3 +284,93 @@ table.st.rt td:first-child,table.st.rt th:first-child{text-align:left}
 .crole select{font:inherit;font-size:14px;border:0;background:transparent;padding:6px 2px;min-height:36px;color:inherit}
 .crole.diff{border-color:#E8890C;background:#FFF6E8}
 .slot .cr{display:block;font-size:10.5px;color:var(--soft);margin-top:1px}
+
+/* ---------------------------------------------------------------- 1.7: come RV VolleyScout 6.1 per PC */
+/* barra superiore con le icone (pulsanti con icona sopra e nome sotto) */
+.top .ttl{min-width:0}
+.top .ttl h1,.top .ttl .sub{overflow:hidden;text-overflow:ellipsis}
+.tiles{display:flex;gap:4px;align-items:stretch}
+.tile{background:transparent;color:#fff;border:0;border-radius:10px;min-width:68px;min-height:52px;padding:4px 8px;
+  display:inline-flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;font-size:12px;font-weight:600;white-space:nowrap}
+.tile .ic{flex:none}
+.tile:active{background:var(--navy3)}
+.tile.on{background:var(--accent)}
+.tile[disabled]{opacity:.38}
+.tile.back{min-width:46px}
+.sbar .tile{min-width:60px}
+@media (hover:hover){.tile:hover{background:var(--navy2)}.tile.on:hover{background:#1F74EC}}
+
+/* menù iniziale */
+.page.home{max-width:1240px;margin:0 auto;width:100%}
+.resume{display:flex;align-items:center;gap:14px;background:var(--accentSoft);border:1px solid #B9D0F3;border-radius:12px;padding:12px 16px;margin-bottom:14px}
+.resume>div{flex:1;min-width:0}
+.resume b{font-size:17px;color:var(--navy)}
+.resume .meta{color:var(--soft);font-size:14px}
+.kpis{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px;margin-bottom:14px}
+.kpi{background:var(--panel);border:1px solid var(--line2);border-radius:12px;padding:10px 14px;display:flex;flex-direction:column}
+.kpi b{font-size:26px;font-weight:800;font-variant-numeric:tabular-nums;color:var(--ink);line-height:1.15}
+.kpi span{font-size:13px;color:var(--soft)}
+.filters{display:flex;align-items:flex-end;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.filters .grow{flex:1}
+.fsel{display:flex;flex-direction:column;gap:3px;min-width:180px}
+.fsel span{font-size:13px;font-weight:600;color:var(--soft)}
+.fsel select.in{min-height:42px}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.mcard{position:relative;background:var(--panel);border:1px solid var(--line2);border-radius:10px;box-shadow:2px 3px 0 rgba(11,33,66,.06);overflow:hidden}
+.mcard::before{content:"";position:absolute;left:0;top:0;bottom:0;width:5px;background:var(--c)}
+.mopen{display:flex;flex-direction:column;gap:3px;width:100%;border:0;background:transparent;text-align:left;padding:12px 14px 12px 20px;min-height:132px}
+.mopen:active{background:#F3F6FA}
+.mtop{font-size:13px;color:var(--soft);padding-right:34px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mrow{display:flex;align-items:baseline;gap:10px;min-width:0}
+.mname{flex:1;min-width:0;font-size:18px;font-weight:800;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mres{font-size:24px;font-weight:800;color:var(--c);font-variant-numeric:tabular-nums}
+.mteams{flex:1;min-width:0;font-size:14px;color:#2A3F5C;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mstate{font-size:13px;font-weight:700;color:var(--c)}
+.mparts{font-size:13px;color:var(--soft);font-variant-numeric:tabular-nums}
+.mfoot{font-size:12px;color:var(--muted);margin-top:2px;display:flex;align-items:center;gap:4px}
+.mwarn{color:#A15C00;font-weight:700;display:inline-flex;align-items:center;gap:3px}
+.mmore{position:absolute;top:6px;right:6px;width:40px;height:36px;border:0;background:transparent;border-radius:8px;color:#2A3F5C;display:grid;place-items:center}
+.mmore:active{background:#EEF2F7}
+.empty.big{background:var(--panel);border:1px dashed var(--line2);border-radius:12px;padding:40px 20px;font-size:16px}
+@media (max-width:760px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}.kpi:nth-child(n+4){display:none}.cards{grid-template-columns:1fr}}
+
+/* nuova partita e dati della partita */
+.form2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+@media (max-width:640px){.form2{grid-template-columns:1fr}}
+.callhead{display:flex;align-items:center;gap:10px;margin-top:8px}
+.callhead .h3{margin:10px 0 6px}
+.callhead .grow{flex:1}
+.count{font-weight:800;color:var(--accent);font-variant-numeric:tabular-nums}
+.count.bad{color:var(--bad)}
+
+/* scouting: avviso del punteggio e attaccante suggerita */
+.scorewarn{display:flex;align-items:center;gap:8px;min-height:38px;border:1px solid #F0C77A;background:#FFF4DC;color:#7A4A00;border-radius:10px;padding:4px 12px;font-weight:700;font-size:14px;text-align:left}
+.scorewarn span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pbtn.sug{background:#1A7F4B}
+.gb.g3{background:#6C7A8E}.gb.g4{background:#4F78CC}
+
+/* statistiche: tabellino come sul PC */
+table.st.box{font-size:13px}
+table.st.box td,table.st.box th{padding:5px 5px}
+table.st .g{background:#F3F6FA}
+table.st thead th.g{background:#E9EEF5}
+table.st td.pos{color:#1A7F4B}
+table.st td.neg{color:#B42318}
+table.st tr.strong td{font-weight:700}
+table.st tr.subrow td{color:var(--soft)}
+table.st tr.subrow td.nm{padding-left:20px}
+.trend{display:flex;flex-direction:column;gap:12px}
+.tset{margin:0;border:1px solid var(--line);border-radius:10px;padding:8px 10px}
+.tset figcaption{font-size:14px;margin-bottom:2px}
+.tset .w{color:#1A7F4B;font-weight:800}.tset .l{color:#B42318;font-weight:800}
+.tset svg{width:100%;height:auto;display:block}
+.card.wide{width:min(1000px,100%)}
+
+/* finestre in verticale: si aprono dal basso e prendono tutta la larghezza */
+@media (orientation:portrait) and (max-width:900px){
+  .sheet{align-items:flex-end;padding:0}
+  .card,.card.wide{width:100%;max-height:92%;border-radius:18px 18px 0 0;padding-bottom:calc(20px + var(--safeB))}
+  .tile{min-width:56px;padding:4px 6px}
+  .tile span{font-size:11px}
+}
+@media (max-width:700px){.top .ttl .sub{display:none}.tile span{display:none}.tile{min-width:46px}}

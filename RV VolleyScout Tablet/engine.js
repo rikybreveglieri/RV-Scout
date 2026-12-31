@@ -15,6 +15,14 @@
     return { clock_s: s, live_ms: s * 1000 + d.getMilliseconds() };
   }
 
+  /* Stagione sportiva del giorno, da agosto a luglio («2026-2027»), come sporting_season del PC. */
+  function sportingSeason(day) {
+    const d = day ? new Date(String(day).slice(0, 10) + 'T12:00:00') : new Date();
+    const y = isNaN(d) ? new Date().getFullYear() : d.getFullYear();
+    const start = (isNaN(d) ? new Date() : d).getMonth() >= 7 ? y : y - 1;
+    return `${start}-${start + 1}`;
+  }
+
   function uid() {
     return Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
   }
@@ -40,6 +48,8 @@
     const m = {
       id: uid(), name: (o.name || '').trim() || 'Partita', date: o.date || new Date().toISOString().slice(0, 10),
       kind: o.kind === 'allenamento' ? 'allenamento' : 'partita', created: new Date().toISOString(),
+      season: String(o.season || '').trim() || sportingSeason(o.date), competition: String(o.competition || '').trim(),
+      phase: String(o.phase || '').trim(),
       teams: {
         [OWN]: { name: (o.own && o.own.name) || 'Squadra', players: cleanPlayers(o.own && o.own.players) },
         [OPP]: { name: (o.opp && o.opp.name) || 'Avversari', players: cleanPlayers(o.opp && o.opp.players) },
@@ -48,7 +58,7 @@
       libero: { [OWN]: { no: '', for: [] }, [OPP]: { no: '', for: [] } },
       rallies: [], actions: [], set_results: {}, firstServe: { 1: o.firstServe === OPP ? OPP : OWN },
       seq: { rally: 0, action: 0 },
-      settings: { auto_point: true, complementary: true, auto_start: true, directions: true, reception: '3' },
+      settings: { auto_point: true, complementary: true, auto_start: true, directions: true, reception: '3', sub_limit: 8 },
     };
     for (const side of [OWN, OPP]) {
       const lib = m.teams[side].players.find(p => p.role === 'Libero');
@@ -62,9 +72,13 @@
   // Le partite della versione 1.0 non hanno questi campi.
   function upgrade(m) {
     if (m.scoutOpp === undefined) m.scoutOpp = false;
+    // 1.7: stagione, competizione e fase come sul PC.
+    if (!m.season) m.season = sportingSeason(m.date);
+    if (m.competition === undefined) m.competition = '';
+    if (m.phase === undefined) m.phase = '';
     if (m.ownLeft === undefined) m.ownLeft = true;
     if (!m.libero) m.libero = { [OWN]: { no: '', for: [] }, [OPP]: { no: '', for: [] } };
-    m.settings = Object.assign({ auto_point: true, complementary: true, auto_start: true, directions: true, reception: '3' }, m.settings || {});
+    m.settings = Object.assign({ auto_point: true, complementary: true, auto_start: true, directions: true, reception: '3', sub_limit: 8 }, m.settings || {});
     return m;
   }
 
@@ -567,8 +581,186 @@
   function summary(m) {
     const r = current(m);
     const s = setsWon(m);
+    const partials = Object.keys(m.set_results).map(Number).sort((a, b) => a - b)
+      .map(n => `${m.set_results[n].home}-${m.set_results[n].away}`).join(' ');
     return { set: r.set_no, home: r.home, away: r.away, sets_own: s.own, sets_opp: s.opp,
-      actions: m.actions.filter(a => a.number && a.team === '').length };
+      actions: m.actions.filter(a => a.number && a.team === '').length, partials,
+      over: s.own >= 3 || s.opp >= 3, started: m.actions.length > 0 || m.rallies.length > 1,
+      season: m.season || '', competition: m.competition || '', phase: m.phase || '',
+      problems: scoreProblems(m).length, v: 2 };
+  }
+
+  /* ------------------------------------------------------------- controlli (come la 6.1 per PC) */
+  const SUB_LIMIT = 8;     // regola FIVB: 8 cambi per set (si cambia nelle Impostazioni dello scouting)
+
+  function parseCode(code) {
+    try { return DV.parse(code); } catch (e) { return null; }
+  }
+
+  /* Cambi di una squadra nel set dello scambio in corso, in ordine, e formazione di inizio set. */
+  function setSubstitutions(m, side) {
+    const rally = current(m);
+    const setRallies = m.rallies.filter(r => r.set_no === rally.set_no);
+    const ids = new Set(setRallies.map(r => r.id));
+    const first = setRallies[0];
+    const history = [], inFirst = [];
+    for (const a of m.actions) {
+      if (a.fund !== 'Cambio' || !ids.has(a.rally_id) || sideOf(a) !== side) continue;
+      const p = parseCode(a.code);
+      if (!p || p.kind !== 'substitution') continue;
+      history.push([p.out, p.in]);
+      if (first && a.rally_id === first.id) inFirst.push([p.out, p.in]);
+    }
+    let starters = first ? teamState(first, side).lineup : null;
+    if (starters && starters.every(Boolean)) {
+      starters = starters.slice();
+      // La formazione del primo scambio contiene già i cambi fatti lì: si torna a quella di partenza.
+      for (const [o, i] of inFirst.slice().reverse()) if (starters.includes(i)) starters[starters.indexOf(i)] = o;
+    } else starters = null;
+    return { history, starters };
+  }
+
+  /* Controlli di un cambio secondo il regolamento, come substitution_problems del PC. */
+  function substitutionProblems(m, side, out, enter) {
+    out = String(Number(out)); enter = String(Number(enter));
+    const limit = Math.max(1, Number((m.settings || {}).sub_limit) || SUB_LIMIT);
+    const { history, starters } = setSubstitutions(m, side);
+    const lineup = teamState(current(m), side).lineup;
+    const lib = liberoOf(m, side).no;
+    const liberos = new Set(m.teams[side].players.filter(p => p.role === 'Libero').map(p => p.number).concat(lib ? [lib] : []));
+    const problems = [];
+    if (history.length >= limit) problems.push(`sarebbe il ${history.length + 1}° cambio del set: il limite è ${limit}`);
+    if (liberos.has(enter) || liberos.has(out)) problems.push('il libero non entra né esce con un cambio regolare');
+    if (lineup && !lineup.includes(out)) problems.push(`la n. ${out} non è in campo`);
+    if (starters) {
+      const st = new Set(starters);
+      const cameFor = {}, back = new Set();
+      for (const [o, i] of history) { if (st.has(i)) back.add(i); else cameFor[i] = o; }
+      if (out in cameFor && enter !== cameFor[out]) problems.push(`la n. ${out} può uscire solo per far rientrare la n. ${cameFor[out]}`);
+      if (st.has(enter)) {
+        const sub = Object.keys(cameFor).find(i => cameFor[i] === enter);
+        if (back.has(enter)) problems.push(`la n. ${enter} è già rientrata in questo set`);
+        else if (sub === undefined) problems.push(`la n. ${enter} è titolare e non è mai uscita`);
+        else if (sub !== out) problems.push(`la n. ${enter} può rientrare solo al posto della n. ${sub}`);
+      } else {
+        if (enter in cameFor) problems.push(`la n. ${enter} è già entrata in questo set e non può rientrare`);
+        if (back.has(out)) problems.push(`la n. ${out} è già uscita e rientrata: non può più essere sostituita`);
+      }
+    }
+    return { problems, done: history.length, limit };
+  }
+
+  /* Scambi in cui il punteggio non torna, come check_score del PC: salti di punteggio o punto dato alla
+     squadra sbagliata rispetto al codice che chiude lo scambio. [{rally_id, text}] */
+  function scoreProblems(m) {
+    const out = [];
+    const rs = m.rallies;
+    for (let i = 0; i + 1 < rs.length; i++) {
+      const r = rs[i], n = rs[i + 1];
+      if (r.set_no !== n.set_no) continue;
+      const dh = n.home - r.home, da = n.away - r.away;
+      const label = `set ${r.set_no}, ${r.home}–${r.away}`;
+      if (!((dh === 1 && da === 0) || (dh === 0 && da === 1))) { out.push({ rally_id: r.id, text: `${label}: il punteggio passa a ${n.home}–${n.away}` }); continue; }
+      const got = dh ? OWN : OPP;
+      let want = null;
+      for (const a of rallyActions(m, r.id)) { const w = DV.pointWinner(parseCode(a.code)); if (w) want = w; }
+      if (want && want !== got) out.push({ rally_id: r.id, text: `${label}: il codice dà il punto a ${want === OWN ? 'noi' : 'loro'}, il punteggio a ${got === OWN ? 'noi' : 'loro'}` });
+    }
+    return out;
+  }
+
+  /* Attaccante suggerita (come i codici suggeriti della 6.1): tra chi è in campo, quella che ha attaccato più
+     spesso nella stessa rotazione, per primo attacco dopo ricezione o in contrattacco. */
+  function suggestAttacker(m, side) {
+    const r = current(m);
+    const court = displayLineup(m, r, side);
+    if (!court) return '';
+    const rot = teamState(r, side).setter;
+    const afterReception = serving(m, r) !== side && !rallyActions(m, r.id).some(a => sideOf(a) === side && a.fund === 'Attacco');
+    const counts = {};
+    for (const x of m.rallies) {
+      if (x.id === r.id || teamState(x, side).setter !== rot) continue;
+      const acts = rallyActions(m, x.id).filter(a => sideOf(a) === side && a.fund === 'Attacco' && a.number);
+      const pick = afterReception ? (serving(m, x) !== side ? acts.slice(0, 1) : []) : acts.slice(serving(m, x) !== side ? 1 : 0);
+      for (const a of pick) if (court.includes(a.number)) counts[a.number] = (counts[a.number] || 0) + 1;
+    }
+    const best = Object.keys(counts).sort((a, b) => counts[b] - counts[a])[0];
+    return best && counts[best] >= 2 ? best : '';
+  }
+
+  /* ------------------------------------------------------------- tabellino, andamento, fasi (come il PC) */
+  /* Fase di ogni attacco, come attack_phases del PC: R+ / R- dopo una ricezione buona (# +) o scarsa,
+     D dopo una difesa, un muro o una free ball e ogni contrattacco. */
+  function attackPhases(m, side) {
+    const out = new Map();
+    for (const r of m.rallies) {
+      let phase = null;
+      for (const a of rallyActions(m, r.id)) {
+        if (sideOf(a) !== side) continue;
+        if (a.fund === 'Ricezione') phase = a.grade === '#' || a.grade === '+' ? 'R+' : 'R-';
+        else if (a.fund === 'Difesa' || a.fund === 'Muro' || a.fund === 'Free ball') phase = 'D';
+        else if (a.fund === 'Attacco') { out.set(a.id, phase || 'D'); phase = 'D'; }
+      }
+    }
+    return out;
+  }
+
+  const pc100 = (n, d) => (d ? Math.round(100 * n / d) : null);
+  const effSR = (c) => (c.tot ? Math.round(100 * (c['#'] + c['+'] - c['=']) / c.tot) : null);
+  const effA = (c) => (c.tot ? Math.round(100 * (c['#'] - c['='] - c['/']) / c.tot) : null);
+
+  /* Tabellino del PC (box_values): punti, battuta, ricezione, attacco, difesa e muro per giocatrice. */
+  function boxScore(m, side, setNo) {
+    const st = playerStats(m, side, setNo);
+    const line = p => {
+      const pt = p.S['#'] + p.A['#'] + p.B['#'];
+      const err = p.S['='] + p.R['='] + p.A['='] + p.A['/'] + p.B['='] + p.D['='] + p.E['='] + p.F['='];
+      return { number: p.number, name: p.name, pt, err, pe: pt - err,
+        S: [p.S.tot, p.S['='], p.S['#'], effSR(p.S)],
+        R: [p.R.tot, p.R['='], pc100(p.R['#'], p.R.tot), pc100(p.R['#'] + p.R['+'], p.R.tot), effSR(p.R)],
+        A: [p.A.tot, p.A['='], p.A['/'], p.A['#'], pc100(p.A['#'], p.A.tot), effA(p.A)],
+        D: [p.D.tot, p.D['='], pc100(p.D['#'] + p.D['+'], p.D.tot)],
+        B: [p.B['='], p.B['#']] };
+    };
+    return { rows: st.rows.map(line), team: line(st.team) };
+  }
+
+  /* Attacchi per fase, come il riquadro «Attacchi» del Tabellino: [{key, label, tot, err, blocked, pt, kill, eff}] */
+  function phaseTable(m, side, setNo) {
+    const phases = attackPhases(m, side);
+    const sets = new Map(m.rallies.map(r => [r.id, r.set_no]));
+    const by = { R: [], 'R+': [], 'R-': [], D: [] };
+    for (const a of m.actions) {
+      if (!phases.has(a.id) || !a.number) continue;
+      if (setNo && sets.get(a.rally_id) !== setNo) continue;
+      const p = phases.get(a.id);
+      by[p].push(a);
+      if (p !== 'D') by.R.push(a);
+    }
+    return [['R', 'Dopo ricezione'], ['R+', 'Dopo ricezione (# +)'], ['R-', 'Dopo ricezione (= / - !)'], ['D', 'Dopo difesa']].map(([key, label]) => {
+      const items = by[key];
+      const c = counter();
+      for (const a of items) { c.tot += 1; if (a.grade in c) c[a.grade] += 1; }
+      return { key, label, tot: c.tot, err: c['='], blocked: c['/'], pt: c['#'], kill: pc100(c['#'], c.tot), eff: effA(c) };
+    });
+  }
+
+  /* Andamento del punteggio set per set: per ogni set i vantaggi (noi − loro) scambio dopo scambio. */
+  function scoreTrend(m) {
+    const sets = {};
+    for (const r of m.rallies) (sets[r.set_no] = sets[r.set_no] || [[0, 0]]);
+    for (const r of m.rallies) {
+      const s = sets[r.set_no];
+      const last = s[s.length - 1];
+      if (r.home !== last[0] || r.away !== last[1]) s.push([r.home, r.away]);
+    }
+    for (const [n, res] of Object.entries(m.set_results)) {
+      const s = sets[n] || (sets[n] = [[0, 0]]);
+      const last = s[s.length - 1];
+      if (res.home !== last[0] || res.away !== last[1]) s.push([res.home, res.away]);
+    }
+    return Object.keys(sets).map(Number).sort((a, b) => a - b).map(n => ({ set: n, points: sets[n], result: m.set_results[n] || null }))
+      .filter(x => x.points.length > 1);
   }
 
   /* ------------------------------------------------------------- statistiche durante la partita */
@@ -681,7 +873,8 @@
     return {
       format: 'RV VolleyScout partita', version: 1, saved: new Date().toISOString().slice(0, 19),
       source: 'RV VolleyScout Tablet',
-      match: { id: mid, name: m.name, manual_seq: m.rallies.length, kind: m.kind },
+      match: { id: mid, name: m.name, manual_seq: m.rallies.length, kind: m.kind, uid: 'tablet-' + m.id,
+        played_on: m.date || '', competition: m.competition || '', phase: m.phase || '', season: m.season || '' },
       tables: {
         videos: [video], players: ownPlayers.map(p => ({ match_id: mid, number: p.number, name: p.surname })),
         imports: [], teams, team_players: teamPlayers, set_results: setResults, rallies, actions,
@@ -697,7 +890,9 @@
     serving, teamState, displayLineup, scouted, submit, commit, serveAndReception, serveError, point, endSet,
     configure, setFormation, rotateTeam, rotateOwn, expect, autoSkill, setZones, tapZone, addZone, updateAction,
     addPlayer, deleteAction, correctScore, adjustScore, timeouts, summary, rallyWinners, setInfo, playerStats,
-    rotationStats, serveHistory, receptionAttacks, exportMatch, safeName, cleanPlayers, uid, clockNow };
+    rotationStats, serveHistory, receptionAttacks, exportMatch, safeName, cleanPlayers, uid, clockNow,
+    sportingSeason, SUB_LIMIT, setSubstitutions, substitutionProblems, scoreProblems, suggestAttacker,
+    attackPhases, boxScore, phaseTable, scoreTrend };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Engine = api;
 })(typeof self !== 'undefined' ? self : this);
