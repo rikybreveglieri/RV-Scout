@@ -1080,13 +1080,23 @@
   async function loadBackup() {
     const f = await Store.pickFile('.json,application/json');
     if (!f) return;
+    // 1.7: il backup del PC (.sqlite3) è l'archivio intero del programma: il tablet legge quello fatto apposta.
+    const pcHint = 'Sul PC usa Partita → Backup per il tablet (squadre e partite)… e apri qui quel file .json.';
+    if (/\.sqlite3?$/i.test(f.name || '') || /^SQLite format/.test(f.text || '')) return toast('Questo è il backup del PC, che il tablet non legge. ' + pcHint, true);
     let data;
-    try { data = JSON.parse(f.text); } catch (e) { return toast('Il file non è un backup leggibile.', true); }
+    try { data = JSON.parse(f.text); } catch (e) { return toast('Il file non è un backup leggibile. ' + pcHint, true); }
     if (!data || data.format !== 'RV VolleyScout Tablet backup') return toast('Il file non è un backup di RV VolleyScout Tablet.', true);
     const ok = await ask('Ripristina backup', `Il backup contiene ${data.matches.length} partite e ${data.teams.length} squadre. Partite e squadre con lo stesso codice vengono sostituite, le altre restano.`, 'Ripristina');
     closeSheet();
     if (!ok) return;
-    for (const t of data.teams) { const i = A.teams.findIndex(x => x.id === t.id); if (i >= 0) A.teams[i] = t; else A.teams.push(t); }
+    if (data.source === 'RV VolleyScout per PC') {
+      // Dal PC: le squadre si aggiornano per nome, come con Importa dal PC.
+      A.teams = mergeTeams(A.teams, data.teams).teams;
+      for (const key of ['seasons', 'competitions', 'phases']) if (Array.isArray(data[key])) A.meta[key] = data[key].map(String);
+      await Store.set('meta', A.meta);
+    } else {
+      for (const t of data.teams) { const i = A.teams.findIndex(x => x.id === t.id); if (i >= 0) A.teams[i] = t; else A.teams.push(t); }
+    }
     await saveTeams();
     for (const m of data.matches) {
       Engine.upgrade(m);
@@ -1106,6 +1116,7 @@
     openSheet(`<h2>Backup</h2><p class="hint" style="font-size:15px">Un file con tutte le partite e le squadre di questo tablet. Salvalo su File, Drive o invialo sul PC: serve per non perdere niente e per passare i dati da un tablet all’altro.</p>
       <p class="hint">Ultimo backup: <b>${esc(last)}</b></p>
       <div class="menu"><button class="btn primary" data-act="dobackup">Salva backup</button><button class="btn" data-act="restore">Ripristina da un backup…</button></div>
+      <p class="hint">Per avere qui squadre e partite del PC: sul PC <b>Partita → Backup per il tablet (squadre e partite)…</b>, poi apri quel file con <b>Ripristina da un backup…</b>. Il backup .sqlite3 del PC è l’archivio del programma e il tablet non lo legge.</p>
       <div class="foot"><button class="btn" data-act="close">Chiudi</button></div>`);
   }
 

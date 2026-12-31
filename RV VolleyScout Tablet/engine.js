@@ -654,6 +654,8 @@
      squadra sbagliata rispetto al codice che chiude lo scambio. [{rally_id, text}] */
   function scoreProblems(m) {
     const out = [];
+    // Partite arrivate dal PC (scout Excel o DataVolley): come sul PC si controllano solo gli scambi scritti a mano.
+    if (m.from_pc) return out;
     const rs = m.rallies;
     for (let i = 0; i + 1 < rs.length; i++) {
       const r = rs[i], n = rs[i + 1];
